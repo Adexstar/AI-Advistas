@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Download, Loader2, Plus, Sparkles, X } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { generationDone, generationKey, invokeGeneration } from '@/services/billing/invokeGeneration';
+import { chargeablePhotos } from '@/services/billing/lockedPlan';
 import { QualityChoice } from '@/components/billing/QualityChoice';
 import type { VideoChoice } from './AdVideoFlow';
 import { readEdgeError } from '@/services/edgeError';
@@ -50,11 +51,11 @@ export const AIStudioDock: React.FC<{
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [results, setResults] = useState<ResultItem[]>([]);
-  const [videoChoice, setVideoChoice] = useState<VideoChoice>({ tier: 'good', resolution: '480p', duration: 5 });
+  const [videoChoice, setVideoChoice] = useState<VideoChoice>({ tier: 'good', resolution: '480p', duration: 5, imageCount: 0 });
   const [videoChoiceVersion, setVideoChoiceVersion] = useState(0);
   const onVideoChoice = useCallback((next: VideoChoice) => {
     setVideoChoice((current) => (
-      current.tier === next.tier && current.resolution === next.resolution && current.duration === next.duration ? current : next
+      current.tier === next.tier && current.resolution === next.resolution && current.duration === next.duration && current.imageCount === next.imageCount ? current : next
     ));
   }, []);
 
@@ -168,8 +169,8 @@ export const AIStudioDock: React.FC<{
           ...current,
         ]);
       } else {
-        const photo = references[0] || (firstFrame.startsWith('http') ? firstFrame : '');
-        if (!photo && !references.length) throw new Error('Add a photo. Text alone cannot generate a video.');
+        const photos = chargeablePhotos({ references, firstFrame, lastFrame });
+        if (photos.imageCount === 0) throw new Error('Add a photo. Text alone cannot generate a video.');
         const videoScope = `editor-video:${draft.prompt.slice(0, 40)}`;
         const { data, error: videoError, pending: videoPending } = await invokeGeneration('generate-ad-video', {
           prompt: draft.prompt,
@@ -177,7 +178,7 @@ export const AIStudioDock: React.FC<{
           duration: videoChoice.duration,
           tier: videoChoice.tier,
           resolution: videoChoice.resolution,
-          ...(references.length >= 2 ? { references } : { firstFrame: photo, lastFrame: lastFrame.startsWith('http') ? lastFrame : '' }),
+          ...(photos.imageCount >= 2 ? { references: photos.references } : { firstFrame: photos.first, lastFrame: photos.last }),
           idempotencyKey: generationKey(videoScope),
           scopeKey: videoScope,
         }, { onPending: () => setStatus('Still rendering…') });
@@ -225,7 +226,7 @@ export const AIStudioDock: React.FC<{
             tier={videoChoice.tier}
             resolution={videoChoice.resolution}
             duration={videoChoice.duration}
-            imageCount={1}
+            imageCount={videoChoice.imageCount}
             onTier={(tier) => { onVideoChoice({ ...videoChoice, tier }); setVideoChoiceVersion((version) => version + 1); }}
             onResolution={(resolution) => { onVideoChoice({ ...videoChoice, resolution }); setVideoChoiceVersion((version) => version + 1); }}
             onDuration={(duration) => { onVideoChoice({ ...videoChoice, duration }); setVideoChoiceVersion((version) => version + 1); }}
@@ -236,6 +237,7 @@ export const AIStudioDock: React.FC<{
             configured={configured}
             choice={videoChoice}
             choiceVersion={videoChoiceVersion}
+            referenceUrls={images.map((item) => item.url)}
             onChoice={onVideoChoice}
             onPlace={(sequence) => onPlaceSequence?.(sequence)}
           />

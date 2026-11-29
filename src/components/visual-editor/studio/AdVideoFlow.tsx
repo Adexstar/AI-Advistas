@@ -2,17 +2,17 @@ import React, { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { generationDone, generationKey, invokeGeneration } from '@/services/billing/invokeGeneration';
-import { QualityChoice } from '@/components/billing/QualityChoice';
+import { QualityChoice, videoCredits } from '@/components/billing/QualityChoice';
 import { usePlan } from '@/hooks/usePlan';
-import { legalVideoChoice, planSlug, type Resolution, type Tier } from '@/services/billing/lockedPlan';
+import { chargeablePhotos, legalVideoChoice, planSlug, type Resolution, type Tier } from '@/services/billing/lockedPlan';
 import { StockBrowser } from '@/components/visual-editor/StockBrowser';
 import type { DirectorSequence } from '@/components/visual-editor/placeMedia';
 import { DIRECTOR_CATEGORIES, ENHANCE_SECRETS, type DirectorCategory } from './directorPrompt';
 import {
   AD_ASPECTS, AD_GOALS, AD_PRESETS, AD_TRANSITIONS, AD_VIBES,
-  addShot, applyPreset, blankPlan, estimateCredits, fitShots, moveShot, planFromModel,
+  addShot, applyPreset, blankPlan, fitShots, moveShot, planFromModel,
   planToPrompt, readCurrentPlan, readNamedPlans, removeShot, rewriteShotFromTemplate, videoFailureMessage,
-  saveCurrentPlan, saveNamedPlan, shotToPrompt, templatePlan,
+  saveCurrentPlan, saveNamedPlan, shotToPrompt, templatePlan, videoPhotoRequest,
   type AdAspect, type AdDuration, type AdGoal, type AdPlan, type AdShot, type AdStep, type AdTransition, type AdVibe, type GenerateMode,
 } from './adVideoPlan';
 
@@ -23,6 +23,8 @@ export interface VideoChoice {
   tier: Tier;
   resolution: Resolution;
   duration: number;
+  /** http(s) photos the film request will send, counted the way the server charges. */
+  imageCount: number;
 }
 
 export const AdVideoFlow: React.FC<{
@@ -33,7 +35,9 @@ export const AdVideoFlow: React.FC<{
   choice?: VideoChoice | null;
   choiceVersion?: number;
   onChoice?: (choice: VideoChoice) => void;
-}> = ({ compact = false, selectedUrl, configured, onPlace, choice, choiceVersion = 0, onChoice }) => {
+  /** http(s) reference photos attached beside the film. Blob urls are ignored. */
+  referenceUrls?: string[];
+}> = ({ compact = false, selectedUrl, configured, onPlace, choice, choiceVersion = 0, onChoice, referenceUrls = [] }) => {
   const { currentPlan } = usePlan();
   const [plan, setPlan] = useState<AdPlan>(() => readCurrentPlan() ?? blankPlan());
   const [presetId, setPresetId] = useState('');
@@ -47,14 +51,18 @@ export const AdVideoFlow: React.FC<{
 
   useEffect(() => { saveCurrentPlan(plan); }, [plan]);
 
+  const photos = videoPhotoRequest(plan, referenceUrls);
+  const imageCount = plan.generateMode === 'per-shot' ? (photos.imageCount > 0 ? 1 : 0) : photos.imageCount;
+
   useEffect(() => {
     if (!onChoice) return;
     onChoice({
       tier: plan.quality,
       resolution: plan.resolution === '720p' ? '720p' : '480p',
       duration: plan.duration,
+      imageCount,
     });
-  }, [onChoice, plan.duration, plan.quality, plan.resolution]);
+  }, [imageCount, onChoice, plan.duration, plan.quality, plan.resolution]);
 
   const appliedChoice = React.useRef(0);
   useEffect(() => {
@@ -160,8 +168,7 @@ export const AdVideoFlow: React.FC<{
     setBusy('generate');
     setError('');
     saveCurrentPlan(plan);
-    const credits = estimateCredits(plan.generateMode, plan.duration, plan.shots.length, plan.resolution === '720p' ? '720p' : '480p', plan.quality);
-    if (!firstUrl(plan)) {
+    if (photos.imageCount === 0) {
       setError('Add a photo. Text alone cannot generate a video. The shot list is saved, and the on-screen lines are on the timeline.');
       setBusy(null);
       return;
@@ -179,14 +186,14 @@ export const AdVideoFlow: React.FC<{
         tier: plan.quality,
         resolution: plan.resolution === '720p' ? '720p' : '480p',
         duration: plan.duration,
-        imageCount: 1,
+        imageCount,
         videoCount: 0,
       });
       const resolution = legal.resolution;
       if (plan.generateMode === 'one-shot') {
         const scope = `editor:${plan.id}:film`;
-        const url = await renderClip(planToPrompt(plan), legal.duration, firstUrl(plan), lastUrl(plan), plan.audio, size, {
-          tier: legal.tier, resolution, idempotencyKey: generationKey(scope), scopeKey: scope,
+        const url = await renderClip(planToPrompt(plan), legal.duration, photos.firstFrame, photos.lastFrame, plan.audio, size, {
+          tier: legal.tier, resolution, references: photos.references, idempotencyKey: generationKey(scope), scopeKey: scope,
           onPending: () => setNotice('Still rendering…'),
         });
         generationDone(scope);
@@ -222,7 +229,12 @@ export const AdVideoFlow: React.FC<{
     }
   };
 
-  const cost = estimateCredits(plan.generateMode, plan.duration, plan.shots.length, plan.resolution === '720p' ? '720p' : '480p', plan.quality);
+  const resolution = plan.resolution === '720p' ? '720p' : '480p';
+  const each = videoCredits(currentPlan, true, plan.quality, resolution, plan.generateMode === 'per-shot' ? 5 : plan.duration, imageCount);
+  const clips = plan.generateMode === 'per-shot'
+    ? plan.shots.filter((shot) => https(shot.frameUrl) || https(plan.productImage)).length
+    : 1;
+  const cost = each == null || clips === 0 ? null : each * clips;
 
   return (
     <div data-testid="ad-video-flow" className="flex min-w-0 flex-col gap-3">
@@ -289,7 +301,7 @@ export const AdVideoFlow: React.FC<{
               tier={plan.quality}
               resolution={plan.resolution === '720p' ? '720p' : '480p'}
               duration={plan.duration}
-              imageCount={firstUrl(plan) ? 1 : 0}
+              imageCount={imageCount}
               onTier={(tier) => patch({ quality: tier })}
               onResolution={(resolution) => patch({ resolution })}
               onDuration={(duration) => setPlan((current) => ({ ...current, duration: duration as AdDuration, shots: fitShots(current.shots, duration) }))}
@@ -337,7 +349,7 @@ export const AdVideoFlow: React.FC<{
             ))}
           </div>
           <button type="button" data-testid="ad-generate" onClick={() => void generate()} disabled={busy !== null} className={`h-11 w-full rounded-xl bg-[#6E56F5] text-sm font-semibold text-white disabled:opacity-60 ${compact ? 'sticky bottom-0 z-10' : ''}`}>
-            {busy === 'generate' ? 'Working…' : `Create · ${cost} ${cost === 1 ? 'credit' : 'credits'}`}
+            {busy === 'generate' ? 'Working…' : cost == null ? 'Create' : `Create · ${cost} ${cost === 1 ? 'credit' : 'credits'}`}
           </button>
           <div className="flex min-w-0 gap-1">
             <input value={plan.name} onChange={(event) => patch({ name: event.target.value })} aria-label="Draft name" className={inputClass} />
@@ -402,16 +414,19 @@ export async function renderClip(
   lastFrame: string,
   _audio: boolean,
   _size: { width: number; height: number },
-  spec: { tier?: AdPlan['quality']; resolution?: '480p' | '720p'; idempotencyKey?: string; scopeKey?: string; onPending?: () => void } = {},
+  spec: { tier?: AdPlan['quality']; resolution?: '480p' | '720p'; references?: string[]; idempotencyKey?: string; scopeKey?: string; onPending?: () => void } = {},
 ): Promise<string> {
+  const counted = chargeablePhotos({ references: spec.references, firstFrame, lastFrame });
+  const media = counted.imageCount >= 2
+    ? { references: counted.references }
+    : { firstFrame: counted.first, lastFrame: counted.last };
   const { data, error, pending } = await invokeGeneration('generate-ad-video', {
     prompt,
     product: prompt,
     duration,
     tier: spec.tier || 'good',
     resolution: spec.resolution || '480p',
-    firstFrame,
-    lastFrame,
+    ...media,
     idempotencyKey: spec.idempotencyKey,
     scopeKey: spec.scopeKey,
   }, { onPending: spec.onPending });
@@ -425,9 +440,7 @@ export async function renderClip(
   return data.videoUrl;
 }
 
-const https = (url: string) => (url.startsWith('http') ? url : '');
-const firstUrl = (plan: AdPlan) => https(plan.shots.find((shot) => shot.frameUrl)?.frameUrl || '') || https(plan.productImage);
-const lastUrl = (plan: AdPlan) => https([...plan.shots].reverse().find((shot) => shot.frameUrl)?.frameUrl || '');
+const https = (url: string) => (url.startsWith('http://') || url.startsWith('https://') ? url : '');
 
 const inputClass = 'h-8 w-full min-w-0 rounded-md border border-[#555555] bg-[#2D2D2D] px-2 text-xs text-white outline-none';
 const selectClass = 'mt-1 h-8 w-full min-w-0 rounded-md border border-[#555555] bg-[#2D2D2D] px-2 text-xs text-white';

@@ -3,7 +3,7 @@
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { json } from "./guard.ts";
-import { MESSAGES } from "./lockedPlan.ts";
+import { chargeablePhotos, MESSAGES } from "./lockedPlan.ts";
 import { falImageBody, falVideoBody, queueUrl, readAsset } from "./falRequest.ts";
 import { quoteOf, type BeginOk, type BeginResult } from "./creditLedger.ts";
 import { runCharged } from "./runCharged.ts";
@@ -45,22 +45,29 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
       ? body.taskUUID
       : "";
   const prompt = String(body.prompt || body.product || "").trim();
-  const references = unique([...httpUrls(body.references), ...httpUrls(body.image_urls), ...httpUrls(body.images)]);
-  const first = httpUrls(body.firstFrame)[0] || httpUrls(body.imageUrl)[0] || references[0] || "";
-  const last = httpUrls(body.lastFrame)[0] || "";
+  const listed = unique([...httpUrls(body.references), ...httpUrls(body.image_urls), ...httpUrls(body.images)]);
+  const photos = chargeablePhotos({
+    references: listed,
+    firstFrame: httpUrls(body.firstFrame)[0],
+    lastFrame: httpUrls(body.lastFrame)[0],
+    imageUrl: httpUrls(body.imageUrl)[0],
+  });
   const referenceVideos = unique([...httpUrls(body.referenceVideos), ...httpUrls(body.referenceVideoUrls)]);
   const sourceVideo = httpUrls(body.videoUrl)[0] || httpUrls(body.sourceVideo)[0] || httpUrls(body.videos)[0] || "";
-  const useReferences = references.length >= 2;
-  const images = useReferences ? references.slice(0, 4) : first ? (last && last !== first ? [first, last] : [first]) : [];
+  const images = photos.imageCount >= 2
+    ? photos.references
+    : photos.first
+      ? (photos.last && photos.last !== photos.first ? [photos.first, photos.last] : [photos.first])
+      : [];
   const textInImage = kind === "ideogram" || body.textInImage === true;
   const request = {
     job: kind === "video" ? "video" : "image",
     tier: typeof body.tier === "string" && body.tier ? body.tier.toLowerCase() : "good",
     resolution: body.resolution === "720p" || body.resolution === "480p" ? body.resolution : (body.resolution ? String(body.resolution) : "480p"),
     duration: body.duration ?? 5,
-    imageCount: sourceVideo || referenceVideos.length ? 0 : (useReferences ? images.length : (first ? 1 : 0)),
-    videoCount: sourceVideo && referenceVideos.length === 0 && !useReferences ? 1 : 0,
-    referenceVideoCount: referenceVideos.length > 0 || (sourceVideo && useReferences) ? 1 : 0,
+    imageCount: sourceVideo || referenceVideos.length ? 0 : photos.imageCount,
+    videoCount: sourceVideo && referenceVideos.length === 0 && photos.imageCount < 2 ? 1 : 0,
+    referenceVideoCount: referenceVideos.length > 0 || (sourceVideo && photos.imageCount >= 2) ? 1 : 0,
     textInImage,
     speed: body.speed === "balanced" || body.speed === "BALANCED" ? "balanced" : "turbo",
     width: Number(body.width) || 1024,

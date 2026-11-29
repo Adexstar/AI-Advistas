@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createLedger } from '../../../supabase/functions/_shared/creditLedger.ts';
 import { falImageBody, falVideoBody } from '../../../supabase/functions/_shared/falRequest.ts';
 import { ENDPOINTS, FLUX_ENDPOINT, IDEOGRAM_ENDPOINT } from '../../../supabase/functions/_shared/falEndpoints.ts';
-import { legalVideoChoice, planSlug, quoteImage, quoteVideo } from '../../../supabase/functions/_shared/lockedPlan.ts';
+import { chargeablePhotos, legalVideoChoice, planSlug, quoteImage, quoteVideo } from '../../../supabase/functions/_shared/lockedPlan.ts';
 import { runCharged } from '../../../supabase/functions/_shared/runCharged.ts';
 import type { BeginInput } from '../../../supabase/functions/_shared/creditLedger.ts';
 
@@ -66,6 +66,13 @@ describe('locked credit prices', () => {
     expect(legalVideoChoice('pro', { tier: 'good', resolution: '480p', duration: 15, imageCount: 0, videoCount: 1 }).duration).toBe(8);
     expect(legalVideoChoice('pro', { tier: 'good', resolution: '480p', duration: 3, imageCount: 1, videoCount: 0 }).duration).toBe(5);
     expect(legalVideoChoice('pro', { tier: 'good', resolution: '480p', duration: 9, imageCount: 1, videoCount: 0 }).duration).toBe(9);
+    const ends = chargeablePhotos({ firstFrame: 'https://cdn.example/a.jpg', lastFrame: 'https://cdn.example/b.jpg' });
+    const references = chargeablePhotos({ references: ['https://cdn.example/a.jpg', 'https://cdn.example/b.jpg', 'blob:local', 'https://cdn.example/a.jpg'] });
+    expect(ends.imageCount).toBe(1);
+    expect(references.imageCount).toBe(2);
+    expect(chargeablePhotos({ firstFrame: 'blob:local' }).imageCount).toBe(0);
+    expect(quoteVideo({ plan: 'free', tier: 'good', resolution: '480p', duration: 5, imageCount: ends.imageCount, videoCount: 0, referenceVideoCount: 0 })).toMatchObject({ ok: true, credits: 20, mode: 'i2v' });
+    expect(quoteVideo({ plan: 'free', tier: 'good', resolution: '480p', duration: 5, imageCount: references.imageCount, videoCount: 0, referenceVideoCount: 0 })).toMatchObject({ ok: true, credits: 35, mode: 'reference' });
     expect(planSlug('enterprise', true)).toBe('pro');
     expect(planSlug('starter', true)).toBe('starter');
     expect(planSlug('pro', false)).toBe('free');

@@ -5,7 +5,7 @@ import {
 } from './plan';
 import { ADVISTA_STYLES, linkStyleDraft, nameForLink, parseAdLink, styleById } from './styles';
 import { AD_FORMATS, formatById, nearestLength, sceneCountForLength, sizeFor } from './formats';
-import { blankSession, canSend, recentLabel, recentSessions } from './sessions';
+import { blankSession, canSend, fromRow, recentLabel, recentSessions, toRow } from './sessions';
 import { parseStyleAnswer } from './analyzeLink';
 import { checkFile } from './uploads';
 
@@ -169,6 +169,12 @@ describe('sessions', () => {
     expect(canSend('   ', [])).toBe(false);
     expect(canSend('A shoe ad', [])).toBe(true);
     expect(canSend('', [{ id: '1', kind: 'image', name: 'a.png', url: 'x' }])).toBe(true);
+  });
+
+  it('keeps a pending render job so the next build can poll it', () => {
+    const job = { kind: 'video' as const, scopeKey: 'ad-studio:s:video', idempotencyKey: 'ad-studio:s:video:a1', requestId: 'job-9' };
+    const session = blankSession({ id: 's', status: 'building', renderJobs: [job] });
+    expect(fromRow(toRow('user-1', session)).renderJobs).toEqual([job]);
   });
 
   it('labels only plan, building and ready sessions on the Recent strip', () => {

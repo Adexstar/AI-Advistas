@@ -119,6 +119,29 @@ export interface VideoRequest {
   referenceVideoCount: number;
 }
 
+const httpPhoto = (value: string | null | undefined) => (
+  typeof value === 'string' && (value.startsWith('http://') || value.startsWith('https://')) ? value : ''
+);
+
+/**
+ * The same photo count generate-ad-video sends to quote_request.
+ * Two or more urls in the reference list are a reference job.
+ * A first frame plus a different last frame stays one photo: the last frame is
+ * only the end image, and it does not add a second credit.
+ */
+export function chargeablePhotos(input: {
+  references?: Array<string | null | undefined>;
+  firstFrame?: string | null;
+  lastFrame?: string | null;
+  imageUrl?: string | null;
+}): { references: string[]; first: string; last: string; imageCount: number } {
+  const references = [...new Set((input.references ?? []).map((url) => httpPhoto(url)).filter(Boolean))].slice(0, 4);
+  const first = httpPhoto(input.firstFrame) || httpPhoto(input.imageUrl) || references[0] || '';
+  const last = httpPhoto(input.lastFrame);
+  if (references.length >= 2) return { references, first, last, imageCount: references.length };
+  return { references, first, last, imageCount: first ? 1 : 0 };
+}
+
 export function chooseVideoMode(input: Pick<VideoRequest, 'imageCount' | 'videoCount' | 'referenceVideoCount'>): VideoMode | QuoteError {
   if (input.referenceVideoCount > 0) return { ok: false, code: 'not_allowed', message: MESSAGES.referenceVideo };
   if (input.videoCount > 0 && input.imageCount >= 2) return { ok: false, code: 'not_allowed', message: MESSAGES.referenceVideo };

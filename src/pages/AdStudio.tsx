@@ -5,6 +5,7 @@ import { Check, ChevronDown, Palette, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
 import { usePlan } from '@/hooks/usePlan';
+import { chargeablePhotos } from '@/services/billing/lockedPlan';
 import { useBrandFonts, useBrandKits } from '@/hooks/useBrandKit';
 import { toast } from '@/hooks/use-toast';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -177,7 +178,15 @@ const AdStudio: React.FC = () => {
         onProgress: (percent, label) => { if (runRef.current === run) setProgress({ percent, label }); },
         onDesign: (designId) => { current = apply(current, { designId }); },
       });
-      current = apply(current, { status: 'ready', plan: output.plan, result: output.result, designId: output.result.designId, error: null });
+      if (output.pending || !output.result) {
+        current = apply(current, { status: 'building', plan: output.plan, result: null, renderJobs: output.renderJobs, error: null });
+        if (runRef.current === run) {
+          setProgress({ percent: 64, label: 'Still rendering…' });
+          setView('building');
+        }
+        return;
+      }
+      current = apply(current, { status: 'ready', plan: output.plan, result: output.result, designId: output.result.designId, renderJobs: [], error: null });
       void queryClient.invalidateQueries({ queryKey: ['creatives'] });
       if (runRef.current === run) setView('result');
     } catch (error) {
@@ -375,8 +384,10 @@ const AdStudio: React.FC = () => {
   };
 
   const retry = () => {
-    const base = apply(sessionRef.current, { creditAttempt: (sessionRef.current.creditAttempt || 1) + 1 });
-    if (failure?.retry === 'build' && base.plan) void runBuild(base, base.plan);
+    const current = sessionRef.current;
+    const resume = (current.renderJobs?.length ?? 0) > 0;
+    const base = resume ? current : apply(current, { creditAttempt: (current.creditAttempt || 1) + 1 });
+    if ((failure?.retry === 'build' || resume) && base.plan) void runBuild(base, base.plan);
     else void runPlan(base);
   };
 
@@ -384,6 +395,9 @@ const AdStudio: React.FC = () => {
 
   const recent = recentSessions(sessionsQuery.data ?? []);
   const product = deriveProduct(session.prompt, session.useBrandKit ? kit?.name : null);
+  const httpPhotos = session.files.filter((file) => (file.kind === 'image' || file.kind === 'logo') && /^https?:\/\//.test(file.url)).map((file) => file.url);
+  const countedPhotos = chargeablePhotos({ references: httpPhotos }).imageCount;
+  const videoImageCount = countedPhotos >= 2 ? countedPhotos : 1;
 
   const heading = (
     <h1 className="text-center text-[30px] font-semibold leading-tight tracking-tight text-white sm:text-[40px]">
@@ -451,7 +465,7 @@ const AdStudio: React.FC = () => {
         tier={session.quality}
         resolution={session.resolution}
         duration={session.length}
-        imageCount={imageUrlsOf(session.files).length}
+        imageCount={videoImageCount}
         onTier={(tier) => apply(sessionRef.current, { quality: tier })}
         onResolution={(resolution) => apply(sessionRef.current, { resolution })}
         onDuration={(length) => apply(sessionRef.current, { length })}

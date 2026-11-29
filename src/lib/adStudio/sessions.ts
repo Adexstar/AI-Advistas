@@ -39,6 +39,15 @@ export interface StudioResult {
   builtAt: string;
 }
 
+/** A fal job this session already started. The next Build polls it instead of holding credits again. */
+export interface RenderJob {
+  kind: 'image' | 'video';
+  scopeKey: string;
+  idempotencyKey: string;
+  requestId?: string;
+  sceneId?: string;
+}
+
 export interface StudioSession {
   id: string;
   title: string;
@@ -60,6 +69,8 @@ export interface StudioSession {
   createdAt: string;
   /** Last failure, shown with a Try again button. */
   error?: string | null;
+  /** Jobs still rendering. Empty once the design is finished. */
+  renderJobs?: RenderJob[];
 }
 
 export const newSessionId = () =>
@@ -142,6 +153,23 @@ export function fromRow(row: Row): StudioSession {
     createdAt: row.created_at ?? new Date().toISOString(),
     updatedAt: row.updated_at ?? new Date().toISOString(),
     error: row.settings?.error ?? null,
+    renderJobs: renderJobsOf(row.settings?.renderJobs),
+  });
+}
+
+function renderJobsOf(value: unknown): RenderJob[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (!item || typeof item !== 'object') return [];
+    const row = item as Record<string, unknown>;
+    if ((row.kind !== 'image' && row.kind !== 'video') || typeof row.scopeKey !== 'string' || typeof row.idempotencyKey !== 'string') return [];
+    return [{
+      kind: row.kind,
+      scopeKey: row.scopeKey,
+      idempotencyKey: row.idempotencyKey,
+      requestId: typeof row.requestId === 'string' && row.requestId ? row.requestId : undefined,
+      sceneId: typeof row.sceneId === 'string' ? row.sceneId : undefined,
+    }];
   });
 }
 
@@ -166,6 +194,7 @@ export function toRow(userId: string, session: StudioSession): Row {
       resolution: session.resolution,
       creditAttempt: session.creditAttempt,
       error: session.error ?? null,
+      renderJobs: session.renderJobs ?? [],
     },
   };
 }

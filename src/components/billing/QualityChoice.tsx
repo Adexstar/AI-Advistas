@@ -26,11 +26,10 @@ export function QualityChoice({ tier, resolution, duration, imageCount, videoCou
     tier: choice.tier,
     resolution: choice.resolution,
     duration: choice.duration,
-    imageCount: videoCount > 0 ? 0 : Math.max(imageCount, 1),
+    imageCount: videoCount > 0 ? 0 : imageCount,
     videoCount,
     referenceVideoCount: 0,
   });
-  const credits = quoted.ok ? quoted.credits : null;
   const lengths = durationChoices(plan, choice.tier, choice.mode);
 
   return (
@@ -59,7 +58,7 @@ export function QualityChoice({ tier, resolution, duration, imageCount, videoCou
           <button key={seconds} type="button" onClick={() => onDuration(seconds)} className={`h-7 rounded-full px-2.5 text-[11px] font-semibold ${choice.duration === seconds ? 'bg-[#6E56F5] text-white' : 'bg-[#2D2D2D] text-[#DDDDDD]'}`}>{seconds}s</button>
         ))}
       </div>
-      <p className="text-[12px] text-white/70">{credits === null ? 'That choice is not available on this plan.' : `${credits} ${credits === 1 ? 'credit' : 'credits'}`}</p>
+      <p className="text-[12px] text-white/70">{quoted.ok ? `${quoted.credits} ${quoted.credits === 1 ? 'credit' : 'credits'}` : quoted.message}</p>
     </div>
   );
 }
@@ -72,7 +71,7 @@ export function videoCredits(planName: string, active: boolean, tier: Tier, reso
     tier: choice.tier,
     resolution: choice.resolution,
     duration: choice.duration,
-    imageCount: videoCount > 0 ? 0 : Math.max(imageCount, 1),
+    imageCount: videoCount > 0 ? 0 : imageCount,
     videoCount,
     referenceVideoCount: 0,
   });

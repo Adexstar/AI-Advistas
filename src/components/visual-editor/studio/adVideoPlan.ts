@@ -1,6 +1,7 @@
 // The guided ad-video plan. Timing, presets, and the local director
 // template live here so the dock can keep working when no text model answers.
 
+import { chargeablePhotos } from '@/services/billing/lockedPlan';
 import {
   CAMERA_MOVES,
   CATEGORY_LIGHT,
@@ -312,6 +313,37 @@ export function estimateCredits(mode: GenerateMode, duration: number, shots: num
   const perSecond = tier === 'best' ? 22 : tier === 'better' ? (resolution === '720p' ? 11 : 7) : (resolution === '720p' ? 6 : 4);
   if (mode === 'one-shot') return perSecond * duration;
   return Math.max(1, shots) * perSecond * 5;
+}
+
+const httpPhoto = (url: string | null | undefined) => (
+  typeof url === 'string' && (url.startsWith('http://') || url.startsWith('https://')) ? url : ''
+);
+
+/**
+ * The photo fields one film sends, counted the same way generate-ad-video does.
+ * Two or more urls in `references` are a reference job.
+ * A first frame plus a different last frame, with no extra photo, stays one photo.
+ */
+export function videoPhotoRequest(plan: Pick<AdPlan, 'productImage' | 'shots'>, extraReferences: string[] = []): {
+  imageCount: number;
+  references: string[];
+  firstFrame: string;
+  lastFrame: string;
+} {
+  const frames = [...new Set(plan.shots.map((shot) => httpPhoto(shot.frameUrl)).filter(Boolean))];
+  const product = httpPhoto(plan.productImage);
+  const attached = [...new Set(extraReferences.map((url) => httpPhoto(url)).filter(Boolean))];
+  const listed = [...new Set([...attached, product, ...frames].filter(Boolean))].slice(0, 4);
+  const first = frames[0] || product || listed[0] || '';
+  const last = frames.length >= 2 ? frames[frames.length - 1] : '';
+  const ends = new Set([first, last].filter(Boolean));
+  const beyondEnds = listed.filter((url) => !ends.has(url));
+  if (listed.length >= 2 && (beyondEnds.length > 0 || attached.length >= 2)) {
+    const photos = chargeablePhotos({ references: listed });
+    return { imageCount: photos.imageCount, references: photos.references, firstFrame: '', lastFrame: '' };
+  }
+  const photos = chargeablePhotos({ firstFrame: first, lastFrame: last && last !== first ? last : '' });
+  return { imageCount: photos.imageCount, references: [], firstFrame: photos.first, lastFrame: photos.last };
 }
 
 export function planToPrompt(plan: AdPlan): string {
