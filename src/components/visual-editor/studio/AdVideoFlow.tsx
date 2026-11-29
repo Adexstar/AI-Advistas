@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
-import { generationDone, generationKey, invokeGeneration } from '@/services/billing/invokeGeneration';
+import { generationDone, generationKey, invokeGeneration, keepWatching, resumeBody } from '@/services/billing/invokeGeneration';
 import { QualityChoice, videoCredits } from '@/components/billing/QualityChoice';
 import { usePlan } from '@/hooks/usePlan';
 import { chargeablePhotos, legalVideoChoice, planSlug, type Resolution, type Tier } from '@/services/billing/lockedPlan';
@@ -39,6 +39,8 @@ export const AdVideoFlow: React.FC<{
   referenceUrls?: string[];
 }> = ({ compact = false, selectedUrl, configured, onPlace, choice, choiceVersion = 0, onChoice, referenceUrls = [] }) => {
   const { currentPlan } = usePlan();
+  const mounted = React.useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
   const [plan, setPlan] = useState<AdPlan>(() => readCurrentPlan() ?? blankPlan());
   const [presetId, setPresetId] = useState('');
   const [step, setStep] = useState<AdStep>('product');
@@ -139,7 +141,7 @@ export const AdVideoFlow: React.FC<{
     setBusy('frame');
     const shot = plan.shots[index];
     const frameScope = `editor:${plan.id}:frame:${shot.id}`;
-    const { data, error: frameError, pending } = await invokeGeneration('generate-ad-image', {
+    const { data, error: frameError, pending } = await invokeGeneration('generate-ad-image', resumeBody(frameScope, {
       prompt: shot.action,
       product: plan.productName || shot.action,
       width: 1024,
@@ -147,7 +149,7 @@ export const AdVideoFlow: React.FC<{
       count: 1,
       idempotencyKey: generationKey(frameScope),
       scopeKey: frameScope,
-    }, { onPending: () => setShotNote((current) => ({ ...current, [shot.id]: 'Still rendering…' })) });
+    }), keepWatching(frameScope, () => mounted.current, () => setShotNote((current) => ({ ...current, [shot.id]: 'Still rendering…' }))));
     if (pending) {
       setShotNote((current) => ({ ...current, [shot.id]: 'Still rendering…' }));
       setBusy(null);
@@ -195,6 +197,7 @@ export const AdVideoFlow: React.FC<{
         const url = await renderClip(planToPrompt(plan), legal.duration, photos.firstFrame, photos.lastFrame, plan.audio, size, {
           tier: legal.tier, resolution, references: photos.references, idempotencyKey: generationKey(scope), scopeKey: scope,
           onPending: () => setNotice('Still rendering…'),
+          continueWhile: () => mounted.current,
         });
         generationDone(scope);
         if (url) videos[plan.shots[0]?.id || 'film'] = url;
@@ -206,6 +209,7 @@ export const AdVideoFlow: React.FC<{
           const url = await renderClip(shotToPrompt(plan, shot), 5, photo, '', false, size, {
             tier: legal.tier, resolution, idempotencyKey: generationKey(scope), scopeKey: scope,
             onPending: () => setNotice('Still rendering…'),
+            continueWhile: () => mounted.current,
           });
           generationDone(scope);
           if (url) videos[shot.id] = url;
@@ -414,13 +418,14 @@ export async function renderClip(
   lastFrame: string,
   _audio: boolean,
   _size: { width: number; height: number },
-  spec: { tier?: AdPlan['quality']; resolution?: '480p' | '720p'; references?: string[]; idempotencyKey?: string; scopeKey?: string; onPending?: () => void } = {},
+  spec: { tier?: AdPlan['quality']; resolution?: '480p' | '720p'; references?: string[]; idempotencyKey?: string; scopeKey?: string; onPending?: () => void; continueWhile?: () => boolean } = {},
 ): Promise<string> {
   const counted = chargeablePhotos({ references: spec.references, firstFrame, lastFrame });
   const media = counted.imageCount >= 2
     ? { references: counted.references }
     : { firstFrame: counted.first, lastFrame: counted.last };
-  const { data, error, pending } = await invokeGeneration('generate-ad-video', {
+  const scope = spec.scopeKey || '';
+  const fresh = {
     prompt,
     product: prompt,
     duration,
@@ -429,7 +434,12 @@ export async function renderClip(
     ...media,
     idempotencyKey: spec.idempotencyKey,
     scopeKey: spec.scopeKey,
-  }, { onPending: spec.onPending });
+  };
+  const { data, error, pending } = await invokeGeneration(
+    'generate-ad-video',
+    scope ? resumeBody(scope, fresh) : fresh,
+    scope && spec.continueWhile ? keepWatching(scope, spec.continueWhile, spec.onPending) : { onPending: () => spec.onPending?.() },
+  );
   if (pending) {
     const still = new Error('Still rendering…');
     still.name = 'PendingGeneration';

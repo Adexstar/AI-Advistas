@@ -5,7 +5,6 @@ import { Check, ChevronDown, Palette, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
 import { usePlan } from '@/hooks/usePlan';
-import { chargeablePhotos } from '@/services/billing/lockedPlan';
 import { useBrandFonts, useBrandKits } from '@/hooks/useBrandKit';
 import { toast } from '@/hooks/use-toast';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -19,7 +18,7 @@ import { StyleStore } from '@/lib/adStudio/styleStore';
 import { styleById } from '@/lib/adStudio/styles';
 import { deriveProduct, planChips, type StudioPlan } from '@/lib/adStudio/plan';
 import { generatePlan } from '@/lib/adStudio/generatePlan';
-import { buildAd, buildVariations, downloadDataUrl, renderForDownload } from '@/lib/adStudio/build';
+import { buildAd, buildVariations, downloadDataUrl, renderForDownload, reviewFilmImageCount } from '@/lib/adStudio/build';
 import { fetchProviders, summarizeProviders, useProviders } from '@/lib/adStudio/providers';
 import { checkFile, imageUrlsOf, logoUrlOf, uploadAttachment } from '@/lib/adStudio/uploads';
 import { editorTarget, formatById, sizeFor } from '@/lib/adStudio/formats';
@@ -75,6 +74,8 @@ const AdStudio: React.FC = () => {
   const [busy, setBusy] = useState<null | 'variations' | 'download'>(null);
   const [booted, setBooted] = useState(false);
   const runRef = useRef(0);
+  const alive = useRef(true);
+  useEffect(() => () => { alive.current = false; }, []);
   const saveChain = useRef<Promise<unknown>>(Promise.resolve());
   const saveWarned = useRef(false);
 
@@ -167,28 +168,39 @@ const AdStudio: React.FC = () => {
     setProgress({ percent: 2, label: 'Starting…' });
     setView('building');
     let current = apply(base, { status: 'building', plan, error: null });
+    const watching = () => alive.current && runRef.current === run;
     try {
-      const output = await buildAd({
-        userId,
-        session: current,
-        plan,
-        brand: brandRef.current,
-        providers: await providersNow(),
-        billingPlan: currentPlan,
-        onProgress: (percent, label) => { if (runRef.current === run) setProgress({ percent, label }); },
-        onDesign: (designId) => { current = apply(current, { designId }); },
-      });
-      if (output.pending || !output.result) {
-        current = apply(current, { status: 'building', plan: output.plan, result: null, renderJobs: output.renderJobs, error: null });
-        if (runRef.current === run) {
+      while (watching()) {
+        const output = await buildAd({
+          userId,
+          session: current,
+          plan: current.plan || plan,
+          brand: brandRef.current,
+          providers: await providersNow(),
+          billingPlan: currentPlan,
+          stillWatching: watching,
+          onJobs: (renderJobs) => {
+            current = apply(current, { status: 'building', renderJobs, error: null });
+            if (watching()) {
+              setProgress({ percent: 64, label: 'Still rendering…' });
+              setView('building');
+            }
+          },
+          onProgress: (percent, label) => { if (watching()) setProgress({ percent, label }); },
+          onDesign: (designId) => { current = apply(current, { designId }); },
+        });
+        if (output.pending || !output.result) {
+          current = apply(current, { status: 'building', plan: output.plan, result: null, renderJobs: output.renderJobs, error: null });
+          if (!watching()) return;
           setProgress({ percent: 64, label: 'Still rendering…' });
           setView('building');
+          continue;
         }
+        current = apply(current, { status: 'ready', plan: output.plan, result: output.result, designId: output.result.designId, renderJobs: [], error: null });
+        void queryClient.invalidateQueries({ queryKey: ['creatives'] });
+        if (watching()) setView('result');
         return;
       }
-      current = apply(current, { status: 'ready', plan: output.plan, result: output.result, designId: output.result.designId, renderJobs: [], error: null });
-      void queryClient.invalidateQueries({ queryKey: ['creatives'] });
-      if (runRef.current === run) setView('result');
     } catch (error) {
       const message = messageOf(error, 'The ad could not be built.');
       current = apply(current, { status: 'failed', error: message });
@@ -395,9 +407,9 @@ const AdStudio: React.FC = () => {
 
   const recent = recentSessions(sessionsQuery.data ?? []);
   const product = deriveProduct(session.prompt, session.useBrandKit ? kit?.name : null);
-  const httpPhotos = session.files.filter((file) => (file.kind === 'image' || file.kind === 'logo') && /^https?:\/\//.test(file.url)).map((file) => file.url);
-  const countedPhotos = chargeablePhotos({ references: httpPhotos }).imageCount;
-  const videoImageCount = countedPhotos >= 2 ? countedPhotos : 1;
+  const httpPhotos = session.files.filter((file) => file.kind === 'image' || file.kind === 'logo').map((file) => file.url);
+  const scenePhotos = (session.plan?.scenes ?? []).map((scene) => scene.imageUrl || '');
+  const videoImageCount = reviewFilmImageCount(httpPhotos, scenePhotos, (session.plan?.scenes.length ?? 0) > 0);
 
   const heading = (
     <h1 className="text-center text-[30px] font-semibold leading-tight tracking-tight text-white sm:text-[40px]">

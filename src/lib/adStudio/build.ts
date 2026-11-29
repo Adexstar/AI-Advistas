@@ -22,6 +22,31 @@ export interface BuildContext {
   onProgress: (percent: number, label: string) => void;
   /** Called as soon as the draft design exists so the session can point at it. */
   onDesign?: (designId: string) => void;
+  /** False once the person leaves the building screen. Polling then stops without a failure. */
+  stillWatching?: () => boolean;
+  /** Persist the open job while the poll is still running, so a refresh can resume it. */
+  onJobs?: (jobs: RenderJob[]) => void;
+}
+
+const httpUrl = (url: string | null | undefined) => (typeof url === 'string' && /^https?:\/\//.test(url) ? url : '');
+
+/**
+ * Photos the film request sends. Two or more uploaded http photos are a reference
+ * job. Otherwise one photo is sent: an upload, or the first scene picture.
+ * Further scene pictures are not added to that request.
+ */
+export function selectFilmPhotos(uploads: string[], sceneImages: string[]) {
+  const listed = uploads.filter((url) => httpUrl(url));
+  const scenePhoto = sceneImages.map((url) => httpUrl(url)).find(Boolean) || '';
+  if (listed.length >= 2) return chargeablePhotos({ references: listed });
+  return chargeablePhotos({ firstFrame: scenePhoto || listed[0] });
+}
+
+/** The review price. With no photo yet, a scene picture will be generated and sent as the one photo. */
+export function reviewFilmImageCount(uploads: string[], sceneImages: string[], scenesWillBePictured: boolean): number {
+  const selected = selectFilmPhotos(uploads, sceneImages);
+  if (selected.imageCount > 0) return selected.imageCount;
+  return scenesWillBePictured ? 1 : 0;
 }
 
 export interface BuildOutput {
@@ -82,13 +107,26 @@ async function generateSceneImages(ctx: BuildContext, plan: StudioPlan, notes: s
     const scopeKey = `ad-studio:${ctx.session.id}:image:${scene.id}`;
     const idempotencyKey = `ad-studio:${ctx.session.id}:image:${scene.id}:a${attempt}`;
     const existing = jobFor(ctx.session, 'image', scene.id);
-    const { data, error, pending } = await invokeGeneration('generate-ad-image', generationBody(existing, {
+    const fresh = {
       prompt: scene.visual,
       product,
       width: size.width,
       height: size.height,
       count: 1,
-    }, idempotencyKey, scopeKey), { onPending: () => ctx.onProgress(8 + Math.round((done / missing.length) * 42), 'Still rendering…') });
+    };
+    const { data, error, pending } = await invokeGeneration('generate-ad-image', generationBody(existing, fresh, idempotencyKey, scopeKey), {
+      continueWhile: ctx.stillWatching,
+      onPending: (latest) => {
+        ctx.onProgress(8 + Math.round((done / missing.length) * 42), 'Still rendering…');
+        ctx.onJobs?.([{
+          kind: 'image',
+          sceneId: scene.id,
+          scopeKey: existing?.scopeKey || scopeKey,
+          idempotencyKey: existing?.idempotencyKey || idempotencyKey,
+          requestId: requestIdOf(latest) || existing?.requestId,
+        }]);
+      },
+    });
     done += 1;
     ctx.onProgress(8 + Math.round((done / missing.length) * 42), pending ? 'Still rendering…' : `Making scene ${done} of ${missing.length}…`);
     if (pending) {
@@ -125,11 +163,8 @@ async function renderFilm(ctx: BuildContext, plan: StudioPlan, notes: string[], 
     notes.push('Video generation is not configured. The scenes and text are on the timeline, ready for footage.');
     return { pending: false };
   }
-  const listed = ctx.session.files.filter((file) => (file.kind === 'image' || file.kind === 'logo') && /^https?:\/\//.test(file.url)).map((file) => file.url);
-  const scenePhoto = plan.scenes.find((scene) => scene.imageUrl?.startsWith('http'))?.imageUrl || '';
-  const photos = listed.length >= 2
-    ? chargeablePhotos({ references: listed })
-    : chargeablePhotos({ firstFrame: scenePhoto || listed[0] });
+  const listed = ctx.session.files.filter((file) => file.kind === 'image' || file.kind === 'logo').map((file) => file.url);
+  const photos = selectFilmPhotos(listed, plan.scenes.map((scene) => scene.imageUrl || ''));
   if (photos.imageCount === 0) {
     notes.push('Add a photo. Text alone cannot generate a video. The scenes and text are on the timeline.');
     return { pending: false };
@@ -161,6 +196,12 @@ async function renderFilm(ctx: BuildContext, plan: StudioPlan, notes: string[], 
   const idempotencyKey = `ad-studio:${ctx.session.id}:video:a${attempt}`;
   const existing = jobFor(ctx.session, 'video');
   try {
+    const filmJob = (): RenderJob => ({
+      kind: 'video',
+      scopeKey: existing?.scopeKey || scopeKey,
+      idempotencyKey: existing?.idempotencyKey || idempotencyKey,
+      requestId: existing?.requestId,
+    });
     const { data, error, pending } = await invokeGeneration('generate-ad-video', generationBody(existing, {
       prompt: planToPrompt(adPlan),
       product: adPlan.productName,
@@ -168,7 +209,14 @@ async function renderFilm(ctx: BuildContext, plan: StudioPlan, notes: string[], 
       tier: choice.tier,
       resolution: choice.resolution,
       ...(photos.imageCount >= 2 ? { references: photos.references } : { firstFrame: photos.first }),
-    }, idempotencyKey, scopeKey), { onPending: () => ctx.onProgress(64, 'Still rendering…') });
+    }, idempotencyKey, scopeKey), {
+      continueWhile: ctx.stillWatching,
+      onPending: (latest) => {
+        ctx.onProgress(64, 'Still rendering…');
+        const requestId = requestIdOf(latest) || existing?.requestId;
+        ctx.onJobs?.([{ ...filmJob(), requestId }]);
+      },
+    });
     if (pending) {
       notes.push('The video is still rendering. This check did not start another one.');
       jobs.push({

@@ -12,8 +12,27 @@ export function generationKey(scope: string): string {
   return key;
 }
 
+const watchedJobs = new Map<string, string>();
+
 export function generationDone(scope: string) {
   inflight.delete(scope);
+  watchedJobs.delete(scope);
+}
+
+/** Remember a job id for this scope so a later check sends only that id. */
+export function rememberJob(scope: string, requestId: string) {
+  if (scope && requestId) watchedJobs.set(scope, requestId);
+}
+
+export function rememberedJob(scope: string): string {
+  return watchedJobs.get(scope) || '';
+}
+
+export function generationRequestId(data: Record<string, unknown> | null | undefined): string {
+  if (!data) return '';
+  if (typeof data.requestId === 'string' && data.requestId) return data.requestId;
+  if (typeof data.taskUUID === 'string' && data.taskUUID) return data.taskUUID;
+  return '';
 }
 
 export const GENERATION_WAIT_MS = 8 * 60 * 1000;
@@ -28,30 +47,42 @@ export interface GenerationResult {
 
 type Invoke = (body: Record<string, unknown>) => Promise<{ data: Record<string, unknown> | null; error: string | null }>;
 
+export interface FollowOptions {
+  timeoutMs?: number;
+  gapMs?: number;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  onPending?: (data: Record<string, unknown> | null) => void;
+  /**
+   * While this returns true, a quiet job is still followed after the wait.
+   * The same request id is polled. Leaving the screen returns pending, not a failure.
+   */
+  continueWhile?: () => boolean;
+}
+
 /**
- * Starts a generation, then polls the same job until it finishes, the ledger
- * row is refunded, or the wait runs out. A status poll sends only the job id.
+ * Starts a generation, then polls the same job until it finishes or the ledger
+ * row is refunded. A status poll sends only the job id. The wait is not a failure:
+ * while the screen is still open, polling continues.
  */
 export async function followGeneration(
   invoke: Invoke,
   body: Record<string, unknown>,
-  options: {
-    timeoutMs?: number;
-    gapMs?: number;
-    now?: () => number;
-    sleep?: (ms: number) => Promise<void>;
-    onPending?: () => void;
-  } = {},
+  options: FollowOptions = {},
 ): Promise<GenerationResult> {
   const timeoutMs = options.timeoutMs ?? GENERATION_WAIT_MS;
   const gapMs = options.gapMs ?? GENERATION_GAP_MS;
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
-  const deadline = now() + timeoutMs;
+  let deadline = now() + timeoutMs;
   let next = body;
   let last: Record<string, unknown> | null = null;
 
-  while (now() < deadline) {
+  while (true) {
+    if (now() >= deadline) {
+      if (options.continueWhile?.()) deadline = now() + timeoutMs;
+      else break;
+    }
     const result = await invoke(next);
     if (result.error) return { data: result.data, error: result.error, pending: false };
     last = result.data;
@@ -60,21 +91,45 @@ export async function followGeneration(
     }
     if (isFinished(last)) return { data: last, error: null, pending: false };
     if (!isRunning(last)) return { data: last, error: null, pending: false };
-    options.onPending?.();
+    options.onPending?.(last);
     const requestId = jobId(last);
     if (requestId) next = { requestId };
-    const remaining = deadline - now();
-    if (remaining <= 0) break;
+    if (options.continueWhile && !options.continueWhile()) break;
+    let remaining = deadline - now();
+    if (remaining <= 0) {
+      if (options.continueWhile?.()) {
+        deadline = now() + timeoutMs;
+        remaining = timeoutMs;
+      } else break;
+    }
     await sleep(Math.min(gapMs, remaining));
   }
 
   return { data: last, error: null, pending: true };
 }
 
+/** Body for a repeat check: the stored job id alone, or the original request with its key and scope. */
+export function resumeBody(scope: string, fresh: Record<string, unknown>): Record<string, unknown> {
+  const requestId = rememberedJob(scope);
+  return requestId ? { requestId } : fresh;
+}
+
+/** Keep a mounted screen on the same job, and store the id as soon as it arrives. */
+export function keepWatching(scope: string, continueWhile: () => boolean, onPending?: () => void): Pick<FollowOptions, 'continueWhile' | 'onPending'> {
+  return {
+    continueWhile,
+    onPending: (data) => {
+      const id = generationRequestId(data);
+      if (id) rememberJob(scope, id);
+      onPending?.();
+    },
+  };
+}
+
 export async function invokeGeneration(
   name: string,
   body: Record<string, unknown>,
-  options?: { onPending?: () => void },
+  options?: Pick<FollowOptions, 'onPending' | 'continueWhile'>,
 ): Promise<GenerationResult> {
   return followGeneration(async (next) => {
     const { data, error } = await supabase.functions.invoke(name, { body: next });
@@ -86,10 +141,7 @@ export async function invokeGeneration(
 }
 
 function jobId(data: Record<string, unknown> | null): string {
-  if (!data) return '';
-  if (typeof data.requestId === 'string' && data.requestId) return data.requestId;
-  if (typeof data.taskUUID === 'string' && data.taskUUID) return data.taskUUID;
-  return '';
+  return generationRequestId(data);
 }
 
 function isRunning(data: Record<string, unknown> | null): boolean {

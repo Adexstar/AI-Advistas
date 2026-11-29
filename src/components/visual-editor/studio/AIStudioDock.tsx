@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Download, Loader2, Plus, Sparkles, X } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
-import { generationDone, generationKey, invokeGeneration } from '@/services/billing/invokeGeneration';
+import { generationDone, generationKey, invokeGeneration, keepWatching, resumeBody } from '@/services/billing/invokeGeneration';
 import { chargeablePhotos } from '@/services/billing/lockedPlan';
 import { QualityChoice } from '@/components/billing/QualityChoice';
 import type { VideoChoice } from './AdVideoFlow';
@@ -51,6 +51,8 @@ export const AIStudioDock: React.FC<{
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [results, setResults] = useState<ResultItem[]>([]);
+  const mounted = React.useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
   const [videoChoice, setVideoChoice] = useState<VideoChoice>({ tier: 'good', resolution: '480p', duration: 5, imageCount: 0 });
   const [videoChoiceVersion, setVideoChoiceVersion] = useState(0);
   const onVideoChoice = useCallback((next: VideoChoice) => {
@@ -147,7 +149,7 @@ export const AIStudioDock: React.FC<{
     const scope = `editor-image:${draft.prompt.slice(0, 40)}:${draft.outputs}`;
     try {
       if (draft.mode === 'image') {
-        const { data, error: imageError, pending } = await invokeGeneration('generate-ad-image', {
+        const { data, error: imageError, pending } = await invokeGeneration('generate-ad-image', resumeBody(scope, {
           prompt: draft.prompt,
           product: draft.prompt,
           width: size.width,
@@ -156,7 +158,7 @@ export const AIStudioDock: React.FC<{
           references,
           idempotencyKey: generationKey(scope),
           scopeKey: scope,
-        }, { onPending: () => setStatus('Still rendering…') });
+        }), keepWatching(scope, () => mounted.current, () => setStatus('Still rendering…')));
         if (pending) {
           setStatus('Still rendering…');
           return;
@@ -172,7 +174,7 @@ export const AIStudioDock: React.FC<{
         const photos = chargeablePhotos({ references, firstFrame, lastFrame });
         if (photos.imageCount === 0) throw new Error('Add a photo. Text alone cannot generate a video.');
         const videoScope = `editor-video:${draft.prompt.slice(0, 40)}`;
-        const { data, error: videoError, pending: videoPending } = await invokeGeneration('generate-ad-video', {
+        const { data, error: videoError, pending: videoPending } = await invokeGeneration('generate-ad-video', resumeBody(videoScope, {
           prompt: draft.prompt,
           product: draft.prompt,
           duration: videoChoice.duration,
@@ -181,7 +183,7 @@ export const AIStudioDock: React.FC<{
           ...(photos.imageCount >= 2 ? { references: photos.references } : { firstFrame: photos.first, lastFrame: photos.last }),
           idempotencyKey: generationKey(videoScope),
           scopeKey: videoScope,
-        }, { onPending: () => setStatus('Still rendering…') });
+        }), keepWatching(videoScope, () => mounted.current, () => setStatus('Still rendering…')));
         if (videoPending) {
           setStatus('Still rendering…');
           return;

@@ -12,7 +12,7 @@ vi.mock('@/services/creative/CreativeService', async () => {
   return { ...actual, CreativeService: { ...actual.CreativeService, save } };
 });
 
-import { buildAd } from './build';
+import { buildAd, reviewFilmImageCount, selectFilmPhotos } from './build';
 
 const providers: ProviderMap = { known: false, text: false, image: false, video: false, raw: {} };
 
@@ -37,6 +37,16 @@ function labelsOf() {
   const labels: string[] = [];
   return { labels, onProgress: (_percent: number, label: string) => { labels.push(label); } };
 }
+
+describe('film price on review', () => {
+  it('uses one generated scene picture when nothing was uploaded, and references only for two uploads', () => {
+    expect(reviewFilmImageCount([], [], true)).toBe(1);
+    expect(selectFilmPhotos([], ['https://cdn.example/scene-1.jpg', 'https://cdn.example/scene-2.jpg']).imageCount).toBe(1);
+    expect(reviewFilmImageCount([], ['https://cdn.example/scene-1.jpg', 'https://cdn.example/scene-2.jpg'], true)).toBe(1);
+    expect(reviewFilmImageCount(['https://cdn.example/a.jpg', 'https://cdn.example/b.jpg'], [], true)).toBe(2);
+    expect(selectFilmPhotos(['https://cdn.example/a.jpg', 'blob:local'], []).imageCount).toBe(1);
+  });
+});
 
 describe('build stays unfinished while a job is still rendering', () => {
   beforeEach(() => {

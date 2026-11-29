@@ -10,7 +10,7 @@ import { signedMediaUrl } from '@/lib/mediaUrl';
 import { useAuth } from '@/hooks/useAuth';
 import { toast } from '@/hooks/use-toast';
 import { usePlan } from '@/hooks/usePlan';
-import { generationDone, generationKey, invokeGeneration } from '@/services/billing/invokeGeneration';
+import { generationDone, generationKey, invokeGeneration, keepWatching, resumeBody } from '@/services/billing/invokeGeneration';
 import { QualityChoice, videoCredits } from '@/components/billing/QualityChoice';
 import type { Resolution, Tier } from '@/services/billing/lockedPlan';
 import { placeFittedImage, replaceImageKeepingFrame } from '@/components/visual-editor/canvasImagePlacement';
@@ -136,6 +136,8 @@ export const TemplatesPanel: React.FC<{
   const [seeAllRecent, setSeeAllRecent] = useState(false);
   const [recentIds, setRecentIds] = useState<string[]>(() => readIds(RECENT_KEY));
   const promptRef = useRef<HTMLInputElement>(null);
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
 
   const { data, isLoading, error } = useQuery({
     queryKey: ['editor-templates'],
@@ -245,14 +247,14 @@ export const TemplatesPanel: React.FC<{
     setBusy(true);
     try {
       const scope = `search-image:${prompt.trim().slice(0, 40)}`;
-      const { data: generated, error: genErrorMessage, pending } = await invokeGeneration('generate-ad-image', {
+      const { data: generated, error: genErrorMessage, pending } = await invokeGeneration('generate-ad-image', resumeBody(scope, {
         product: prompt.trim(),
         prompt: prompt.trim(),
         platform: (platform || 'instagram').toLowerCase(),
         count: 1,
         idempotencyKey: generationKey(scope),
         scopeKey: scope,
-      });
+      }), keepWatching(scope, () => mounted.current));
       if (pending) {
         toast({ title: 'Still rendering', description: 'The picture is still rendering. This check did not start another one.' });
         return;
@@ -1146,6 +1148,8 @@ export const AIStudioPanel: React.FC<{
   const [resolution, setResolution] = useState<Resolution>('480p');
   const [duration, setDuration] = useState(5);
   const videoCost = videoCredits(currentPlan, true, tier, resolution, duration, 1);
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
 
   const canGenerate = prompt.trim().length >= 5 && !busy;
 
@@ -1159,14 +1163,14 @@ export const AIStudioPanel: React.FC<{
         throw new Error('Add a photo. Text alone cannot generate a video.');
       }
       const scope = `panel:${activeTab}:${prompt.trim().slice(0, 40)}`;
-      const { data, error, pending } = await invokeGeneration(activeTab === 'videos' ? 'generate-ad-video' : 'generate-ad-image', {
+      const { data, error, pending } = await invokeGeneration(activeTab === 'videos' ? 'generate-ad-video' : 'generate-ad-image', resumeBody(scope, {
         product: prompt.trim(),
         prompt: prompt.trim(),
         platform: (platform || 'instagram').toLowerCase(),
         ...(activeTab === 'videos' ? { firstFrame: photo, duration, tier, resolution } : { count: 1 }),
         idempotencyKey: generationKey(scope),
         scopeKey: scope,
-      }, { onPending: () => setRendering('Still rendering…') });
+      }), keepWatching(scope, () => mounted.current, () => setRendering('Still rendering…')));
       if (pending) {
         setRendering('Still rendering…');
         return;
