@@ -39,6 +39,15 @@ export interface StudioResult {
   builtAt: string;
 }
 
+/** A fal job this session already started. The next Build polls it instead of holding credits again. */
+export interface RenderJob {
+  kind: 'image' | 'video';
+  scopeKey: string;
+  idempotencyKey: string;
+  requestId?: string;
+  sceneId?: string;
+}
+
 export interface StudioSession {
   id: string;
   title: string;
@@ -46,6 +55,9 @@ export interface StudioSession {
   formatId: FormatId;
   ratio: string;
   length: number;
+  quality: 'good' | 'better' | 'best';
+  resolution: '480p' | '720p';
+  creditAttempt: number;
   styleId: string | null;
   useBrandKit: boolean;
   files: AttachedFile[];
@@ -57,6 +69,8 @@ export interface StudioSession {
   createdAt: string;
   /** Last failure, shown with a Try again button. */
   error?: string | null;
+  /** Jobs still rendering. Empty once the design is finished. */
+  renderJobs?: RenderJob[];
 }
 
 export const newSessionId = () =>
@@ -66,13 +80,16 @@ export const newSessionId = () =>
 
 export function blankSession(partial: Partial<StudioSession> = {}): StudioSession {
   const now = new Date().toISOString();
-  return {
+  const session: StudioSession = {
     id: newSessionId(),
     title: 'Untitled ad',
     prompt: '',
     formatId: DEFAULT_FORMAT,
     ratio: '9:16',
-    length: 15,
+    length: 5,
+    quality: 'good',
+    resolution: '480p',
+    creditAttempt: 1,
     styleId: null,
     useBrandKit: true,
     files: [],
@@ -85,6 +102,10 @@ export function blankSession(partial: Partial<StudioSession> = {}): StudioSessio
     error: null,
     ...partial,
   };
+  if (session.quality !== 'better' && session.quality !== 'best') session.quality = 'good';
+  if (session.resolution !== '720p') session.resolution = '480p';
+  if (!session.creditAttempt) session.creditAttempt = 1;
+  return session;
 }
 
 /** Label shown on the Recent strip. */
@@ -118,7 +139,10 @@ export function fromRow(row: Row): StudioSession {
     prompt: row.prompt ?? '',
     formatId: row.format ?? DEFAULT_FORMAT,
     ratio: row.settings?.ratio ?? '9:16',
-    length: Number(row.settings?.length ?? 15),
+    length: Number(row.settings?.length ?? 5),
+    quality: row.settings?.quality === 'better' || row.settings?.quality === 'best' ? row.settings.quality : 'good',
+    resolution: row.settings?.resolution === '720p' ? '720p' : '480p',
+    creditAttempt: Number(row.settings?.creditAttempt) || 1,
     styleId: row.style_id ?? null,
     useBrandKit: row.use_brand_kit !== false,
     files: Array.isArray(row.files) ? row.files : [],
@@ -129,6 +153,23 @@ export function fromRow(row: Row): StudioSession {
     createdAt: row.created_at ?? new Date().toISOString(),
     updatedAt: row.updated_at ?? new Date().toISOString(),
     error: row.settings?.error ?? null,
+    renderJobs: renderJobsOf(row.settings?.renderJobs),
+  });
+}
+
+function renderJobsOf(value: unknown): RenderJob[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (!item || typeof item !== 'object') return [];
+    const row = item as Record<string, unknown>;
+    if ((row.kind !== 'image' && row.kind !== 'video') || typeof row.scopeKey !== 'string' || typeof row.idempotencyKey !== 'string') return [];
+    return [{
+      kind: row.kind,
+      scopeKey: row.scopeKey,
+      idempotencyKey: row.idempotencyKey,
+      requestId: typeof row.requestId === 'string' && row.requestId ? row.requestId : undefined,
+      sceneId: typeof row.sceneId === 'string' ? row.sceneId : undefined,
+    }];
   });
 }
 
@@ -146,7 +187,15 @@ export function toRow(userId: string, session: StudioSession): Row {
     status: session.status,
     result: session.result,
     design_id: session.designId,
-    settings: { ratio: session.ratio, length: session.length, error: session.error ?? null },
+    settings: {
+      ratio: session.ratio,
+      length: session.length,
+      quality: session.quality,
+      resolution: session.resolution,
+      creditAttempt: session.creditAttempt,
+      error: session.error ?? null,
+      renderJobs: session.renderJobs ?? [],
+    },
   };
 }
 

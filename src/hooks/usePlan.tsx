@@ -43,6 +43,7 @@ export const usePlan = () => {
   const { user } = useAuth();
   const [subscription, setSubscription] = useState<Subscription | null>(null);
   const [usage, setUsage] = useState<Usage[]>([]);
+  const [creditBalance, setCreditBalance] = useState<{ spentMonth: number; monthlyAllowance: number; dailyCap: number; plan: string } | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -53,6 +54,7 @@ export const usePlan = () => {
 
     fetchSubscription();
     fetchUsage();
+    fetchCredits();
   }, [user]);
 
   const fetchSubscription = async () => {
@@ -98,6 +100,21 @@ export const usePlan = () => {
     }
   };
 
+  const fetchCredits = async () => {
+    try {
+      const { data, error } = await (supabase as unknown as { rpc: (fn: string) => Promise<{ data: { spentMonth?: number; monthlyAllowance?: number; dailyCap?: number; plan?: string } | null; error: { message: string } | null }> }).rpc('credit_balance');
+      if (error || !data || typeof data.monthlyAllowance !== 'number') return;
+      setCreditBalance({
+        spentMonth: Number(data.spentMonth) || 0,
+        monthlyAllowance: data.monthlyAllowance,
+        dailyCap: Number(data.dailyCap) || 0,
+        plan: data.plan || 'free',
+      });
+    } catch {
+      /* The meter keeps its previous numbers until the migration is applied. */
+    }
+  };
+
   const getCurrentPlan = (): string => {
     if (!subscription || subscription.status !== 'active') {
       return 'free';
@@ -130,30 +147,9 @@ export const usePlan = () => {
     return currentUsage < limit;
   };
 
-  const incrementUsage = async (feature: keyof PlanLimits): Promise<boolean> => {
-    if (!user) return false;
-
-    try {
-      const { data, error } = await (supabase as unknown as { rpc: (fn: string, args: { p_feature: string }) => Promise<{ data: unknown; error: { message: string } | null }> }).rpc('consume_quota', { p_feature: feature });
-      if (error) {
-        console.error('Error incrementing usage:', error);
-        return false;
-      }
-      const result = (data ?? {}) as { allowed?: boolean; used?: number };
-      if (!result.allowed) return false;
-      const used = Number(result.used) || 0;
-      setUsage(prev => {
-        const updated = [...prev];
-        const index = updated.findIndex(u => u.feature === feature);
-        if (index >= 0) updated[index] = { ...updated[index], usage_count: used };
-        else updated.push({ feature, usage_count: used, last_reset: new Date().toISOString() });
-        return updated;
-      });
-      return true;
-    } catch (error) {
-      console.error('Error incrementing usage:', error);
-      return false;
-    }
+  const incrementUsage = async (_feature: keyof PlanLimits): Promise<boolean> => {
+    // Credits are held on the server when a generation starts. The browser cannot add usage.
+    return false;
   };
 
   const getLimitForFeature = (feature: keyof PlanLimits): number => {
@@ -172,6 +168,7 @@ export const usePlan = () => {
   return {
     subscription,
     usage,
+    creditBalance,
     loading,
     currentPlan: getCurrentPlan(),
     canUse,
@@ -183,6 +180,7 @@ export const usePlan = () => {
     refresh: () => {
       fetchSubscription();
       fetchUsage();
+      fetchCredits();
     },
   };
 };

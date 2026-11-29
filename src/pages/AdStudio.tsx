@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronDown, Palette, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
+import { usePlan } from '@/hooks/usePlan';
 import { useBrandFonts, useBrandKits } from '@/hooks/useBrandKit';
 import { toast } from '@/hooks/use-toast';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -17,7 +18,7 @@ import { StyleStore } from '@/lib/adStudio/styleStore';
 import { styleById } from '@/lib/adStudio/styles';
 import { deriveProduct, planChips, type StudioPlan } from '@/lib/adStudio/plan';
 import { generatePlan } from '@/lib/adStudio/generatePlan';
-import { buildAd, buildVariations, downloadDataUrl, renderForDownload } from '@/lib/adStudio/build';
+import { buildAd, buildVariations, downloadDataUrl, renderForDownload, reviewFilmImageCount } from '@/lib/adStudio/build';
 import { fetchProviders, summarizeProviders, useProviders } from '@/lib/adStudio/providers';
 import { checkFile, imageUrlsOf, logoUrlOf, uploadAttachment } from '@/lib/adStudio/uploads';
 import { editorTarget, formatById, sizeFor } from '@/lib/adStudio/formats';
@@ -47,6 +48,7 @@ function messageOf(error: unknown, fallback: string) {
 
 const AdStudio: React.FC = () => {
   const { user } = useAuth();
+  const { currentPlan } = usePlan();
   const userId = user?.id ?? '';
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -72,6 +74,8 @@ const AdStudio: React.FC = () => {
   const [busy, setBusy] = useState<null | 'variations' | 'download'>(null);
   const [booted, setBooted] = useState(false);
   const runRef = useRef(0);
+  const alive = useRef(true);
+  useEffect(() => () => { alive.current = false; }, []);
   const saveChain = useRef<Promise<unknown>>(Promise.resolve());
   const saveWarned = useRef(false);
 
@@ -144,7 +148,7 @@ const AdStudio: React.FC = () => {
         style: styleById(current.styleId, saved),
         brandName: current.useBrandKit ? kit?.name ?? null : null,
         imageUrls: imageUrlsOf(current.files),
-      }, { textModel: !status.known || status.text });
+      }, { textModel: !status.known || status.text, sessionId: current.id, attempt: current.creditAttempt || 1 });
       current = apply(current, { plan, title: plan.title, status: 'plan', error: null });
       if (runRef.current === run) setView('ready');
     } catch (error) {
@@ -164,19 +168,39 @@ const AdStudio: React.FC = () => {
     setProgress({ percent: 2, label: 'Starting…' });
     setView('building');
     let current = apply(base, { status: 'building', plan, error: null });
+    const watching = () => alive.current && runRef.current === run;
     try {
-      const output = await buildAd({
-        userId,
-        session: current,
-        plan,
-        brand: brandRef.current,
-        providers: await providersNow(),
-        onProgress: (percent, label) => { if (runRef.current === run) setProgress({ percent, label }); },
-        onDesign: (designId) => { current = apply(current, { designId }); },
-      });
-      current = apply(current, { status: 'ready', plan: output.plan, result: output.result, designId: output.result.designId, error: null });
-      void queryClient.invalidateQueries({ queryKey: ['creatives'] });
-      if (runRef.current === run) setView('result');
+      while (watching()) {
+        const output = await buildAd({
+          userId,
+          session: current,
+          plan: current.plan || plan,
+          brand: brandRef.current,
+          providers: await providersNow(),
+          billingPlan: currentPlan,
+          stillWatching: watching,
+          onJobs: (renderJobs) => {
+            current = apply(current, { status: 'building', renderJobs, error: null });
+            if (watching()) {
+              setProgress({ percent: 64, label: 'Still rendering…' });
+              setView('building');
+            }
+          },
+          onProgress: (percent, label) => { if (watching()) setProgress({ percent, label }); },
+          onDesign: (designId) => { current = apply(current, { designId }); },
+        });
+        if (output.pending || !output.result) {
+          current = apply(current, { status: 'building', plan: output.plan, result: null, renderJobs: output.renderJobs, error: null });
+          if (!watching()) return;
+          setProgress({ percent: 64, label: 'Still rendering…' });
+          setView('building');
+          continue;
+        }
+        current = apply(current, { status: 'ready', plan: output.plan, result: output.result, designId: output.result.designId, renderJobs: [], error: null });
+        void queryClient.invalidateQueries({ queryKey: ['creatives'] });
+        if (watching()) setView('result');
+        return;
+      }
     } catch (error) {
       const message = messageOf(error, 'The ad could not be built.');
       current = apply(current, { status: 'failed', error: message });
@@ -186,7 +210,7 @@ const AdStudio: React.FC = () => {
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [apply, queryClient, userId, providers]);
+  }, [apply, queryClient, userId, providers, currentPlan]);
 
   const openSession = useCallback((next: StudioSession) => {
     runRef.current += 1;
@@ -291,7 +315,13 @@ const AdStudio: React.FC = () => {
     if (!sendable) return;
     const base = sessionRef.current;
     const product = deriveProduct(base.prompt, base.useBrandKit ? kit?.name : null);
-    const next = apply(base, { title: product, plan: null, result: null, status: 'planning' }, false);
+    const next = apply(base, {
+      title: product,
+      plan: null,
+      result: null,
+      status: 'planning',
+      creditAttempt: base.plan || base.status !== 'draft' ? (base.creditAttempt || 1) + 1 : (base.creditAttempt || 1),
+    }, false);
     setSearchParams({ session: next.id }, { replace: true });
     try { localStorage.removeItem(draftKey(userId)); } catch { /* noop */ }
     void runPlan(next);
@@ -361,12 +391,15 @@ const AdStudio: React.FC = () => {
 
   const regenerate = () => {
     setConfirmRegen(false);
-    void runPlan(sessionRef.current);
+    const base = sessionRef.current;
+    void runPlan(apply(base, { creditAttempt: (base.creditAttempt || 1) + 1 }));
   };
 
   const retry = () => {
-    const base = sessionRef.current;
-    if (failure?.retry === 'build' && base.plan) void runBuild(base, base.plan);
+    const current = sessionRef.current;
+    const resume = (current.renderJobs?.length ?? 0) > 0;
+    const base = resume ? current : apply(current, { creditAttempt: (current.creditAttempt || 1) + 1 });
+    if ((failure?.retry === 'build' || resume) && base.plan) void runBuild(base, base.plan);
     else void runPlan(base);
   };
 
@@ -374,6 +407,9 @@ const AdStudio: React.FC = () => {
 
   const recent = recentSessions(sessionsQuery.data ?? []);
   const product = deriveProduct(session.prompt, session.useBrandKit ? kit?.name : null);
+  const httpPhotos = session.files.filter((file) => file.kind === 'image' || file.kind === 'logo').map((file) => file.url);
+  const scenePhotos = (session.plan?.scenes ?? []).map((scene) => scene.imageUrl || '');
+  const videoImageCount = reviewFilmImageCount(httpPhotos, scenePhotos, (session.plan?.scenes.length ?? 0) > 0);
 
   const heading = (
     <h1 className="text-center text-[30px] font-semibold leading-tight tracking-tight text-white sm:text-[40px]">
@@ -438,6 +474,13 @@ const AdStudio: React.FC = () => {
         onApprove={approve}
         onRegenerate={() => (session.plan?.edited ? setConfirmRegen(true) : regenerate())}
         onClose={() => setView('ready')}
+        tier={session.quality}
+        resolution={session.resolution}
+        duration={session.length}
+        imageCount={videoImageCount}
+        onTier={(tier) => apply(sessionRef.current, { quality: tier })}
+        onResolution={(resolution) => apply(sessionRef.current, { resolution })}
+        onDuration={(length) => apply(sessionRef.current, { length })}
       />
     );
   } else if (view === 'building') {

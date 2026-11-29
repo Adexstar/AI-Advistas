@@ -2,8 +2,7 @@
 // (`enhance-prompt`, shot-list mode). With no key it returns a labelled
 // fallback so the flow still works end to end. Real failures are thrown.
 
-import { supabase } from '@/integrations/supabase/client';
-import { readEdgeError } from '@/services/edgeError';
+import { invokeGeneration } from '@/services/billing/invokeGeneration';
 import { parseShotPlan, splitDuration } from '@/components/visual-editor/studio/adVideoPlan';
 import { formatById } from './formats';
 import { MAX_SCENES, MIN_SCENES, arcFor, fallbackPlan, planFromShots, deriveProduct, findOffer, type PlanInput, type StudioPlan } from './plan';
@@ -32,27 +31,34 @@ export function briefFor(input: PlanInput, sceneCount: number): string {
  * model is then not called at all (it would spend plan quota for nothing) and
  * the labelled fallback plan is returned.
  */
-export async function generatePlan(input: PlanInput, options: { textModel?: boolean } = {}): Promise<StudioPlan> {
+export async function generatePlan(input: PlanInput, options: { textModel?: boolean; sessionId?: string; attempt?: number } = {}): Promise<StudioPlan> {
   if (options.textModel === false) return fallbackPlan(input);
   const format = formatById(input.formatId);
   const count = Math.min(MAX_SCENES, Math.max(MIN_SCENES, arcFor(input.style, format.kind === 'video' ? (input.length <= 5 ? 3 : input.length <= 10 ? 4 : 5) : format.defaultScenes).length));
-  const duration = format.kind === 'video' ? input.length || 15 : 10;
+  const duration = format.kind === 'video' ? input.length || 5 : 10;
   const references = input.imageUrls.filter((url) => url.startsWith('http')).slice(0, 4);
 
-  const { data, error } = await supabase.functions.invoke('enhance-prompt', {
-    body: {
-      format: 'shots',
-      mode: 'video',
-      prompt: briefFor(input, count),
-      category: 'generic',
-      duration,
-      aspect: input.ratio,
-      references,
-    },
+  const attempt = options.attempt || 1;
+  const scope = `ad-studio:${options.sessionId || 'plan'}:plan`;
+  const { data, error, pending } = await invokeGeneration('enhance-prompt', {
+    format: 'shots',
+    mode: 'video',
+    prompt: briefFor(input, count),
+    category: 'generic',
+    duration,
+    aspect: input.ratio,
+    references,
+    idempotencyKey: `${scope}:a${attempt}`,
+    scopeKey: scope,
   });
 
+  if (pending) {
+    const fallback = fallbackPlan(input);
+    return { ...fallback, note: 'The plan is still being written. These lines are the fallback until it finishes.' };
+  }
+
   if (error) {
-    const message = await readEdgeError(error, 'The plan could not be written.');
+    const message = error;
     // A missing key is not a failure. Everything else is.
     if (KEY_MISSING.test(message)) return fallbackPlan(input);
     throw new PlanError(message);

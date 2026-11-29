@@ -24,8 +24,8 @@ describe('studio panel state', () => {
     expect(pickModel('image', { openai: true }).id).toBe('openai');
     expect(pickModel('video', {}).id).toBe('runware');
     expect(creditCost('image', 4)).toBe(4);
-    expect(creditCost('video', 1, 5)).toBe(2);
-    expect(creditCost('video', 2, 10)).toBe(6);
+    expect(creditCost('video', 1, 5)).toBe(20);
+    expect(creditCost('video', 2, 10)).toBe(80);
   });
 
   it('keeps the half sheet to the prompt', () => {

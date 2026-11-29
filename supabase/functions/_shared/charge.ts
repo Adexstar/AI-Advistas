@@ -1,0 +1,212 @@
+// Edge glue. The key is read here and nowhere else. The provider is called
+// only after begin_generation commits, and never when the key is missing.
+
+import { createClient } from "npm:@supabase/supabase-js@2";
+import { json } from "./guard.ts";
+import { chargeablePhotos, MESSAGES } from "./lockedPlan.ts";
+import { falImageBody, falVideoBody, queueUrl, readAsset } from "./falRequest.ts";
+import { quoteOf, type BeginOk, type BeginResult } from "./creditLedger.ts";
+import { runCharged } from "./runCharged.ts";
+
+export function falKey(): string | null {
+  const value = Deno.env.get("FAL_KEY");
+  return value && value.trim() ? value.trim() : null;
+}
+
+function service() {
+  const url = Deno.env.get("SUPABASE_URL");
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !key) return null;
+  return createClient(url, key, { auth: { persistSession: false } });
+}
+
+function httpUrls(value: unknown): string[] {
+  if (typeof value === "string") return value.startsWith("http") ? [value] : [];
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (typeof item === "string") return item.startsWith("http") ? [item] : [];
+    if (item && typeof item === "object" && typeof (item as { url?: string }).url === "string") {
+      const url = (item as { url: string }).url;
+      return url.startsWith("http") ? [url] : [];
+    }
+    return [];
+  });
+}
+
+function unique(urls: string[]): string[] {
+  return [...new Set(urls)];
+}
+
+export async function handleCharged(req: Request, userId: string, kind: "image" | "video" | "ideogram"): Promise<Response> {
+  const body = await req.json().catch(() => ({} as Record<string, unknown>));
+  const pollId = typeof body.requestId === "string" && body.requestId
+    ? body.requestId
+    : typeof body.taskUUID === "string" && body.taskUUID
+      ? body.taskUUID
+      : "";
+  const prompt = String(body.prompt || body.product || "").trim();
+  const listed = unique([...httpUrls(body.references), ...httpUrls(body.image_urls), ...httpUrls(body.images)]);
+  const photos = chargeablePhotos({
+    references: listed,
+    firstFrame: httpUrls(body.firstFrame)[0],
+    lastFrame: httpUrls(body.lastFrame)[0],
+    imageUrl: httpUrls(body.imageUrl)[0],
+  });
+  const referenceVideos = unique([...httpUrls(body.referenceVideos), ...httpUrls(body.referenceVideoUrls)]);
+  const sourceVideo = httpUrls(body.videoUrl)[0] || httpUrls(body.sourceVideo)[0] || httpUrls(body.videos)[0] || "";
+  const images = photos.imageCount >= 2
+    ? photos.references
+    : photos.first
+      ? (photos.last && photos.last !== photos.first ? [photos.first, photos.last] : [photos.first])
+      : [];
+  const textInImage = kind === "ideogram" || body.textInImage === true;
+  const request = {
+    job: kind === "video" ? "video" : "image",
+    tier: typeof body.tier === "string" && body.tier ? body.tier.toLowerCase() : "good",
+    resolution: body.resolution === "720p" || body.resolution === "480p" ? body.resolution : (body.resolution ? String(body.resolution) : "480p"),
+    duration: body.duration ?? 5,
+    imageCount: sourceVideo || referenceVideos.length ? 0 : photos.imageCount,
+    videoCount: sourceVideo && referenceVideos.length === 0 && photos.imageCount < 2 ? 1 : 0,
+    referenceVideoCount: referenceVideos.length > 0 || (sourceVideo && photos.imageCount >= 2) ? 1 : 0,
+    textInImage,
+    speed: body.speed === "balanced" || body.speed === "BALANCED" ? "balanced" : "turbo",
+    width: Number(body.width) || 1024,
+    height: Number(body.height) || 1024,
+    quantity: Number(body.count || body.outputs || body.num_images) || 1,
+    idempotencyKey: typeof body.idempotencyKey === "string" ? body.idempotencyKey : "",
+    scopeKey: typeof body.scopeKey === "string" ? body.scopeKey : "",
+  };
+
+  if (!pollId && !prompt) return json({ error: MESSAGES.prompt, creditsCharged: 0 }, 400);
+
+  const result = await runCharged({
+    key: falKey,
+    begin: async () => {
+      const admin = service();
+      if (!admin) return { ok: false, code: "credits_unavailable", message: MESSAGES.creditsUnavailable };
+      const { data, error } = await admin.rpc("begin_generation", { p_user_id: userId, p_request: request });
+      if (error || !data) return { ok: false, code: "credits_unavailable", message: MESSAGES.creditsUnavailable };
+      return data as BeginResult;
+    },
+    attach: async (ledgerId, job) => {
+      const admin = service();
+      if (!admin) return;
+      await admin.rpc("settle_generation", {
+        p_user_id: userId,
+        p_ledger_id: ledgerId,
+        p_status: "pending",
+        p_provider_job_id: job.requestId,
+        p_status_url: job.statusUrl ?? null,
+        p_response_url: job.responseUrl ?? null,
+      });
+    },
+    settle: async (ledgerId, outcome, extra) => {
+      const admin = service();
+      if (!admin) return;
+      await admin.rpc("settle_generation", {
+        p_user_id: userId,
+        p_ledger_id: ledgerId,
+        p_status: outcome,
+        p_result: extra?.result ?? null,
+        p_actual_cost: extra?.actualCost ?? null,
+        p_error: extra?.error ?? null,
+      });
+    },
+    submit: async (gate) => {
+      const key = falKey();
+      if (!key || !gate.endpoint) throw new Error(MESSAGES.notConfigured);
+      const quote = quoteOf(gate);
+      const input = kind === "video" && !textInImage
+        ? falVideoBody(quote, { prompt, images, videoUrl: sourceVideo, speed: request.speed })
+        : falImageBody(quote, { prompt, images, speed: request.speed === "balanced" ? "balanced" : "turbo" });
+      const response = await fetch(queueUrl(gate.endpoint).submit, {
+        method: "POST",
+        headers: { Authorization: `Key ${key}`, "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      });
+      if (!response.ok) throw new Error(`Generation failed (${response.status})`);
+      const payload = await response.json().catch(() => ({}));
+      const requestId = typeof payload?.request_id === "string" ? payload.request_id : "";
+      if (!requestId) throw new Error("Generation did not start");
+      return {
+        requestId,
+        statusUrl: typeof payload.status_url === "string" ? payload.status_url : queueUrl(gate.endpoint, requestId).status,
+        responseUrl: typeof payload.response_url === "string" ? payload.response_url : queueUrl(gate.endpoint, requestId).result,
+      };
+    },
+    poll: (job) => pollFal(job, kind === "video" ? 4 : 8),
+    find: async (requestId) => {
+      const admin = service();
+      if (!admin) return null;
+      const { data, error } = await admin.rpc("lookup_generation", { p_user_id: userId, p_provider_job_id: requestId });
+      if (error || !data?.ok) return null;
+      return data as BeginOk;
+    },
+  }, pollId || undefined);
+
+  return json(result.body, result.http);
+}
+
+async function pollFal(job: { requestId: string; statusUrl?: string; responseUrl?: string }, attempts: number) {
+  const key = falKey();
+  if (!key || !job.statusUrl) return { state: "failed" as const, error: "no asset" };
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 1200));
+    const statusResponse = await fetch(job.statusUrl, { headers: { Authorization: `Key ${key}` } });
+    if (statusResponse.status >= 500) return { state: "failed" as const, error: "provider" };
+    const status = await statusResponse.json().catch(() => ({}));
+    if (status?.status === "FAILED") return { state: "failed" as const, error: "failed" };
+    if (status?.status === "COMPLETED") {
+      const resultResponse = await fetch(job.responseUrl || job.statusUrl.replace(/\/status$/, ""), { headers: { Authorization: `Key ${key}` } });
+      if (!resultResponse.ok) return { state: "failed" as const, error: "no asset" };
+      const payload = await resultResponse.json().catch(() => ({}));
+      const asset = readAsset(payload);
+      if (!asset.videoUrl && !asset.images?.length) return { state: "failed" as const, error: "no asset" };
+      return {
+        state: "success" as const,
+        asset: { videoUrl: asset.videoUrl, imageUrl: asset.images?.[0], images: asset.images },
+        actualCost: asset.actualCost,
+      };
+    }
+  }
+  return { state: "pending" as const };
+}
+
+export async function openAdCopy(userId: string, idempotencyKey: string): Promise<
+  | { ok: true; ledgerId: string; replayPrompt: string | null; inFlight: boolean }
+  | { ok: false; response: Response }
+> {
+  const admin = service();
+  if (!admin) return { ok: false, response: json({ error: MESSAGES.creditsUnavailable, code: "credits_unavailable" }, 503) };
+  const { data, error } = await admin.rpc("begin_generation", {
+    p_user_id: userId,
+    p_request: { job: "ad_copy", idempotencyKey },
+  });
+  if (error || !data?.ok) return { ok: false, response: json({ error: MESSAGES.creditsUnavailable, code: "credits_unavailable" }, 503) };
+  const prompt = typeof data.result?.prompt === "string" ? data.result.prompt : null;
+  return { ok: true, ledgerId: data.ledgerId, replayPrompt: data.replay && data.status === "success" ? prompt : null, inFlight: data.inFlight === true };
+}
+
+export async function finishAdCopy(userId: string, ledgerId: string, ok: boolean, result?: Record<string, unknown>) {
+  const admin = service();
+  if (!admin || !ledgerId) return;
+  await admin.rpc("settle_generation", {
+    p_user_id: userId,
+    p_ledger_id: ledgerId,
+    p_status: ok ? "success" : "failed",
+    p_result: result ?? null,
+    p_error: ok ? null : "The text was not written.",
+  });
+}
+
+export async function allowAdCopy(userId: string, idempotencyKey: string | null): Promise<Response | null> {
+  const admin = service();
+  if (!admin) return json({ error: MESSAGES.creditsUnavailable, code: "credits_unavailable" }, 503);
+  const { data, error } = await admin.rpc("begin_generation", {
+    p_user_id: userId,
+    p_request: { job: "ad_copy", idempotencyKey: idempotencyKey || crypto.randomUUID() },
+  });
+  if (error || !data?.ok) return json({ error: MESSAGES.creditsUnavailable, code: "credits_unavailable" }, 503);
+  await admin.rpc("settle_generation", { p_user_id: userId, p_ledger_id: data.ledgerId, p_status: "success" });
+  return null;
+}

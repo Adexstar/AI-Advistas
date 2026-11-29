@@ -39,6 +39,9 @@ const AI_PLAYGROUND_FIELDS: PlaygroundField[] = [
 
 const PROVIDERS: Provider[] = [
   {
+    id: "fal", label: "Generation", category: "generate-video", envVars: ["FAL_KEY"],
+  },
+  {
     id: "pexels", label: "Pexels", category: "search", envVars: ["PEXELS_API_KEY"],
     testFn: "search-pexels", testBody: { intent: "sunset" },
     playgroundFn: "search-pexels", playgroundKind: "search",

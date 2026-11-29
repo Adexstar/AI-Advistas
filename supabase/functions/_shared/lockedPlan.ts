@@ -1,0 +1,285 @@
+// Locked credit plan (29 Nov 2026). One table the UI, tests, and Edge Functions share.
+// Users see Good / Better / Best, a length, a resolution, and a credit number.
+// Endpoint ids stay on the server.
+
+export type PlanSlug = 'free' | 'starter' | 'pro';
+export type Tier = 'good' | 'better' | 'best';
+export type VideoMode = 'i2v' | 'v2v' | 'reference';
+export type Resolution = '480p' | '720p';
+export type ImageSpeed = 'turbo' | 'balanced';
+
+export const ALLOWANCES: Record<PlanSlug, { month: number; day: number }> = {
+  free: { month: 100, day: 40 },
+  starter: { month: 500, day: 100 },
+  pro: { month: 2000, day: 400 },
+};
+
+/** Credits per second. Kling tiers use one price for both resolutions. */
+export const VIDEO_CREDITS: Record<VideoMode, Record<Tier, Record<Resolution, number>>> = {
+  i2v: {
+    good: { '480p': 4, '720p': 6 },
+    better: { '480p': 7, '720p': 11 },
+    best: { '480p': 22, '720p': 22 },
+  },
+  v2v: {
+    good: { '480p': 8, '720p': 11 },
+    better: { '480p': 17, '720p': 17 },
+    best: { '480p': 22, '720p': 22 },
+  },
+  reference: {
+    good: { '480p': 7, '720p': 11 },
+    better: { '480p': 7, '720p': 13 },
+    best: { '480p': 19, '720p': 19 },
+  },
+};
+
+export const IMAGE_CREDITS = {
+  flux: 1,
+  turboSquare: 1,
+  turboLarge: 2,
+  balancedSquare: 2,
+  balancedTall: 3,
+  balancedStory: 4,
+} as const;
+
+export const MESSAGES = {
+  notConfigured: 'Generation is not configured. Nothing was generated and no credits were used.',
+  creditsUnavailable: 'Could not check credits. Nothing was generated.',
+  insufficient: 'Not enough credits.',
+  noMedia: 'Add a photo or a video. Text alone cannot generate a video.',
+  referenceVideo: 'Reference videos are not available yet.',
+  tooLong: 'That length is longer than this plan allows.',
+  resolution: 'That resolution is not available on this plan.',
+  tier: 'That quality is not available on this plan.',
+  balanced: 'That image setting is available on paid plans.',
+  refunded: 'The generation failed. Credits were returned.',
+  missingKey: 'Missing idempotency key.',
+  prompt: 'A prompt is required.',
+} as const;
+
+export function planSlug(raw: string | null | undefined, active: boolean): PlanSlug {
+  if (!active) return 'free';
+  const slug = (raw || '').toLowerCase();
+  if (slug === 'pro' || slug === 'enterprise') return 'pro';
+  if (slug === 'starter') return 'starter';
+  return 'free';
+}
+
+export function tiersFor(plan: PlanSlug): Tier[] {
+  if (plan === 'free') return ['good'];
+  if (plan === 'starter') return ['good', 'better'];
+  return ['good', 'better', 'best'];
+}
+
+export function resolutionsFor(plan: PlanSlug): Resolution[] {
+  return plan === 'free' ? ['480p'] : ['480p', '720p'];
+}
+
+export function maxVideoSeconds(plan: PlanSlug, tier: Tier, mode: VideoMode): number {
+  if (!tiersFor(plan).includes(tier)) return 0;
+  const planMax = plan === 'free' ? 5 : plan === 'starter' ? (tier === 'good' ? 10 : 8) : (tier === 'best' ? 8 : 12);
+  if (mode === 'v2v' && tier === 'good') return Math.min(planMax, 8);
+  return planMax;
+}
+
+export function durationChoices(plan: PlanSlug, tier: Tier, mode: VideoMode): number[] {
+  const max = maxVideoSeconds(plan, tier, mode);
+  return [5, 8, 10, 12].filter((seconds) => seconds <= max);
+}
+
+export interface Quote {
+  ok: true;
+  credits: number;
+  estimatedCost: number;
+  endpoint: string | null;
+  mode: VideoMode | 'flux' | 'ideogram' | 'copy';
+  tier: Tier | null;
+  duration: number | null;
+  resolution: Resolution | null;
+  width: number;
+  height: number;
+  quantity: number;
+}
+
+export interface QuoteError {
+  ok: false;
+  code: 'not_allowed' | 'invalid';
+  message: string;
+}
+
+export type QuoteResult = Quote | QuoteError;
+
+export interface VideoRequest {
+  plan: PlanSlug;
+  tier: Tier;
+  resolution: Resolution;
+  duration: number;
+  imageCount: number;
+  videoCount: number;
+  referenceVideoCount: number;
+}
+
+const httpPhoto = (value: string | null | undefined) => (
+  typeof value === 'string' && (value.startsWith('http://') || value.startsWith('https://')) ? value : ''
+);
+
+/**
+ * The same photo count generate-ad-video sends to quote_request.
+ * Two or more urls in the reference list are a reference job.
+ * A first frame plus a different last frame stays one photo: the last frame is
+ * only the end image, and it does not add a second credit.
+ */
+export function chargeablePhotos(input: {
+  references?: Array<string | null | undefined>;
+  firstFrame?: string | null;
+  lastFrame?: string | null;
+  imageUrl?: string | null;
+}): { references: string[]; first: string; last: string; imageCount: number } {
+  const references = [...new Set((input.references ?? []).map((url) => httpPhoto(url)).filter(Boolean))].slice(0, 4);
+  const first = httpPhoto(input.firstFrame) || httpPhoto(input.imageUrl) || references[0] || '';
+  const last = httpPhoto(input.lastFrame);
+  if (references.length >= 2) return { references, first, last, imageCount: references.length };
+  return { references, first, last, imageCount: first ? 1 : 0 };
+}
+
+export function chooseVideoMode(input: Pick<VideoRequest, 'imageCount' | 'videoCount' | 'referenceVideoCount'>): VideoMode | QuoteError {
+  if (input.referenceVideoCount > 0) return { ok: false, code: 'not_allowed', message: MESSAGES.referenceVideo };
+  if (input.videoCount > 0 && input.imageCount >= 2) return { ok: false, code: 'not_allowed', message: MESSAGES.referenceVideo };
+  if (input.videoCount > 0) return 'v2v';
+  if (input.imageCount >= 2) return 'reference';
+  if (input.imageCount === 1) return 'i2v';
+  return { ok: false, code: 'not_allowed', message: MESSAGES.noMedia };
+}
+
+export function quoteVideo(input: VideoRequest): QuoteResult {
+  const mode = chooseVideoMode(input);
+  if (typeof mode !== 'string') return mode;
+  if (!tiersFor(input.plan).includes(input.tier)) {
+    return { ok: false, code: 'not_allowed', message: input.tier === 'best' ? 'Best is available on Pro.' : MESSAGES.tier };
+  }
+  if (!resolutionsFor(input.plan).includes(input.resolution)) {
+    return { ok: false, code: 'not_allowed', message: MESSAGES.resolution };
+  }
+  const max = maxVideoSeconds(input.plan, input.tier, mode);
+  const duration = input.duration;
+  if (!Number.isInteger(duration) || duration < 5 || duration > max) {
+    return { ok: false, code: 'not_allowed', message: MESSAGES.tooLong };
+  }
+  const rate = VIDEO_CREDITS[mode][input.tier][input.resolution];
+  return {
+    ok: true,
+    credits: rate * duration,
+    estimatedCost: 0,
+    endpoint: null,
+    mode,
+    tier: input.tier,
+    duration,
+    resolution: input.resolution,
+    width: 0,
+    height: 0,
+    quantity: 1,
+  };
+}
+
+export interface ImageRequest {
+  plan: PlanSlug;
+  textInImage: boolean;
+  speed: ImageSpeed;
+  width: number;
+  height: number;
+  quantity: number;
+}
+
+export interface SnappedSize {
+  width: number;
+  height: number;
+  bucket: 'square' | 'tall' | 'story';
+}
+
+/** The three sizes the locked image table prices. The outbound call uses this size. */
+export function snapImageSize(width: number, height: number): SnappedSize {
+  const w = Number.isFinite(width) && width > 0 ? width : 1024;
+  const h = Number.isFinite(height) && height > 0 ? height : 1024;
+  const aspect = h / w;
+  if (aspect >= 1.5) return { width: 1080, height: 1920, bucket: 'story' };
+  if (aspect > 1.15) return { width: 1024, height: 1280, bucket: 'tall' };
+  return { width: 1024, height: 1024, bucket: 'square' };
+}
+
+export function quoteImage(input: ImageRequest): QuoteResult {
+  const quantity = Math.min(4, Math.max(1, Math.round(input.quantity) || 1));
+  const size = snapImageSize(input.width, input.height);
+  if (!input.textInImage) {
+    return {
+      ok: true,
+      credits: IMAGE_CREDITS.flux * quantity,
+      estimatedCost: 0,
+      endpoint: null,
+      mode: 'flux',
+      tier: null,
+      duration: null,
+      resolution: null,
+      width: size.width,
+      height: size.height,
+      quantity,
+    };
+  }
+  if (input.speed === 'balanced') {
+    if (input.plan === 'free') return { ok: false, code: 'not_allowed', message: MESSAGES.balanced };
+    const credits = size.bucket === 'square' ? IMAGE_CREDITS.balancedSquare : size.bucket === 'tall' ? IMAGE_CREDITS.balancedTall : IMAGE_CREDITS.balancedStory;
+    return imageQuote(credits * quantity, size, quantity);
+  }
+  const credits = size.bucket === 'square' ? IMAGE_CREDITS.turboSquare : IMAGE_CREDITS.turboLarge;
+  return imageQuote(credits * quantity, size, quantity);
+}
+
+function imageQuote(credits: number, size: SnappedSize, quantity: number): Quote {
+  return {
+    ok: true,
+    credits,
+    estimatedCost: 0,
+    endpoint: null,
+    mode: 'ideogram',
+    tier: null,
+    duration: null,
+    resolution: null,
+    width: size.width,
+    height: size.height,
+    quantity,
+  };
+}
+
+export function quoteCopy(): Quote {
+  return {
+    ok: true,
+    credits: 0,
+    estimatedCost: 0,
+    endpoint: null,
+    mode: 'copy',
+    tier: null,
+    duration: null,
+    resolution: null,
+    width: 0,
+    height: 0,
+    quantity: 1,
+  };
+}
+
+/** What the screen shows and what the request sends, after plan locks. */
+export function legalVideoChoice(plan: PlanSlug, choice: { tier: Tier; resolution: Resolution; duration: number; imageCount: number; videoCount: number }): {
+  tier: Tier;
+  resolution: Resolution;
+  duration: number;
+  mode: VideoMode;
+} {
+  const tier = tiersFor(plan).includes(choice.tier) ? choice.tier : 'good';
+  const resolution = resolutionsFor(plan).includes(choice.resolution) ? choice.resolution : '480p';
+  const imageCount = choice.videoCount > 0 ? 0 : Math.min(4, Math.max(0, choice.imageCount));
+  const videoCount = choice.videoCount > 0 ? 1 : 0;
+  const mode = videoCount > 0 ? 'v2v' : imageCount >= 2 ? 'reference' : 'i2v';
+  const max = maxVideoSeconds(plan, tier, mode);
+  const ceiling = max >= 5 ? max : 5;
+  const requested = Number.isFinite(choice.duration) ? Math.round(choice.duration) : 5;
+  const duration = Math.min(ceiling, Math.max(5, requested));
+  return { tier, resolution, duration, mode };
+}

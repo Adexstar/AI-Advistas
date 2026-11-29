@@ -31,7 +31,7 @@ const SIZE_9_16: FormatSize = { ratio: '9:16', width: 1080, height: 1920, preset
 const SIZE_1_1: FormatSize = { ratio: '1:1', width: 1080, height: 1080, preset: 'instagramSquare' };
 const SIZE_16_9: FormatSize = { ratio: '16:9', width: 1920, height: 1080, preset: 'youtube' };
 
-export const VIDEO_LENGTHS = [5, 10, 15] as const;
+export const VIDEO_LENGTHS = [5, 8, 10, 12] as const;
 
 export const AD_FORMATS: AdFormat[] = [
   {
@@ -50,7 +50,7 @@ export const AD_FORMATS: AdFormat[] = [
     kind: 'video',
     sizes: [SIZE_9_16],
     lengths: [...VIDEO_LENGTHS],
-    defaultLength: 15,
+    defaultLength: 5,
     defaultScenes: 5,
     description: 'A vertical video built from scenes on the timeline.',
   },
@@ -60,7 +60,7 @@ export const AD_FORMATS: AdFormat[] = [
     kind: 'video',
     sizes: [SIZE_9_16, SIZE_1_1],
     lengths: [...VIDEO_LENGTHS],
-    defaultLength: 15,
+    defaultLength: 5,
     defaultScenes: 5,
     description: 'A video ad in tall or square format.',
   },
@@ -112,8 +112,9 @@ export function editorTarget(format: AdFormat, size: FormatSize): { preset: stri
   return { preset: size.preset, mode: format.kind };
 }
 
-export function nearestLength(seconds: number): 5 | 10 | 15 {
-  if (seconds <= 7) return 5;
-  if (seconds <= 12) return 10;
-  return 15;
+export function nearestLength(seconds: number): 5 | 8 | 10 | 12 {
+  if (seconds <= 6) return 5;
+  if (seconds <= 9) return 8;
+  if (seconds <= 11) return 10;
+  return 12;
 }

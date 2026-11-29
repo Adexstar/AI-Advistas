@@ -9,7 +9,10 @@ import { loadLibraryTemplates } from '@/services/templates/publishLibrary';
 import { signedMediaUrl } from '@/lib/mediaUrl';
 import { useAuth } from '@/hooks/useAuth';
 import { toast } from '@/hooks/use-toast';
-import { readEdgeError } from '@/services/edgeError';
+import { usePlan } from '@/hooks/usePlan';
+import { generationDone, generationKey, invokeGeneration, keepWatching, resumeBody } from '@/services/billing/invokeGeneration';
+import { QualityChoice, videoCredits } from '@/components/billing/QualityChoice';
+import type { Resolution, Tier } from '@/services/billing/lockedPlan';
 import { placeFittedImage, replaceImageKeepingFrame } from '@/components/visual-editor/canvasImagePlacement';
 import { isOverlayScrim } from '@/services/templates/loadIntoCanvas';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -133,6 +136,8 @@ export const TemplatesPanel: React.FC<{
   const [seeAllRecent, setSeeAllRecent] = useState(false);
   const [recentIds, setRecentIds] = useState<string[]>(() => readIds(RECENT_KEY));
   const promptRef = useRef<HTMLInputElement>(null);
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
 
   const { data, isLoading, error } = useQuery({
     queryKey: ['editor-templates'],
@@ -241,13 +246,21 @@ export const TemplatesPanel: React.FC<{
     }
     setBusy(true);
     try {
-      const { data: generated, error: genError } = await supabase.functions.invoke('generate-ad-image', {
-        body: {
-          product: prompt.trim(),
-          platform: (platform || 'instagram').toLowerCase(),
-          adContent: { headline: prompt.trim() },
-        },
-      });
+      const scope = `search-image:${prompt.trim().slice(0, 40)}`;
+      const { data: generated, error: genErrorMessage, pending } = await invokeGeneration('generate-ad-image', resumeBody(scope, {
+        product: prompt.trim(),
+        prompt: prompt.trim(),
+        platform: (platform || 'instagram').toLowerCase(),
+        count: 1,
+        idempotencyKey: generationKey(scope),
+        scopeKey: scope,
+      }), keepWatching(scope, () => mounted.current));
+      if (pending) {
+        toast({ title: 'Still rendering', description: 'The picture is still rendering. This check did not start another one.' });
+        return;
+      }
+      generationDone(scope);
+      const genError = genErrorMessage ? new Error(genErrorMessage) : null;
       if (genError) throw genError;
       const url = generated?.imageUrl || generated?.url || generated?.image || generated?.data?.[0]?.url;
       if (!url) throw new Error('No image returned');
@@ -1125,10 +1138,18 @@ export const AIStudioPanel: React.FC<{
   category?: string | null;
   selected?: any;
 }> = ({ canvas, onChanged, platform, selected }) => {
+  const { currentPlan } = usePlan();
   const [activeTab, setActiveTab] = useState<AITabId>('images');
   const [prompt, setPrompt] = useState('');
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<string[]>([]);
+  const [rendering, setRendering] = useState('');
+  const [tier, setTier] = useState<Tier>('good');
+  const [resolution, setResolution] = useState<Resolution>('480p');
+  const [duration, setDuration] = useState(5);
+  const videoCost = videoCredits(currentPlan, true, tier, resolution, duration, 1);
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
 
   const canGenerate = prompt.trim().length >= 5 && !busy;
 
@@ -1136,20 +1157,29 @@ export const AIStudioPanel: React.FC<{
     if (!canGenerate) return;
     setBusy(true);
     try {
-      const functionName = activeTab === 'videos' ? 'generate-ad-video' : 'generate-ad-image';
-      const missingKey = activeTab === 'videos'
-        ? 'Video generation is unavailable. Add RUNWARE_API_KEY as a Supabase secret.'
-        : 'Image generation is unavailable. Add OPENAI_API_KEY as a Supabase secret.';
-      const { data, error } = await supabase.functions.invoke(functionName, {
-        body: {
-          product: prompt.trim(),
-          platform: (platform || 'instagram').toLowerCase(),
-          adContent: { headline: prompt.trim() },
-        },
-      });
-      if (error) throw new Error(await readEdgeError(error, missingKey));
+      const selectedSrc = typeof selected?.getSrc === 'function' ? selected.getSrc() : selected?.src;
+      const photo = typeof selectedSrc === 'string' && selectedSrc.startsWith('http') ? selectedSrc : '';
+      if (activeTab === 'videos' && !photo) {
+        throw new Error('Add a photo. Text alone cannot generate a video.');
+      }
+      const scope = `panel:${activeTab}:${prompt.trim().slice(0, 40)}`;
+      const { data, error, pending } = await invokeGeneration(activeTab === 'videos' ? 'generate-ad-video' : 'generate-ad-image', resumeBody(scope, {
+        product: prompt.trim(),
+        prompt: prompt.trim(),
+        platform: (platform || 'instagram').toLowerCase(),
+        ...(activeTab === 'videos' ? { firstFrame: photo, duration, tier, resolution } : { count: 1 }),
+        idempotencyKey: generationKey(scope),
+        scopeKey: scope,
+      }), keepWatching(scope, () => mounted.current, () => setRendering('Still rendering…')));
+      if (pending) {
+        setRendering('Still rendering…');
+        return;
+      }
+      generationDone(scope);
+      setRendering('');
+      if (error) throw new Error(error);
       const url = data?.videoUrl || data?.imageUrl || data?.url || data?.video || data?.image || data?.data?.[0]?.url;
-      if (!url) throw new Error(typeof data?.error === 'string' ? data.error : missingKey);
+      if (!url) throw new Error(typeof data?.error === 'string' ? data.error : 'No file was returned.');
       setResults((r) => [url, ...r].slice(0, 6));
       toast({ title: activeTab === 'videos' ? 'Video ready' : 'Image ready', description: 'Click it to place it on the canvas.' });
     } catch (e: any) {
@@ -1194,9 +1224,23 @@ export const AIStudioPanel: React.FC<{
         <div className="mb-2 flex items-center gap-2">
           <p className="text-[13px] font-semibold text-white">Describe what you want to create</p>
           {activeTab === 'videos' && (
-            <span className="rounded bg-[#3D3D3D] px-1.5 py-0.5 text-[10px] text-[#CCCCCC]">Needs RUNWARE_API_KEY</span>
+            <span className="rounded bg-[#3D3D3D] px-1.5 py-0.5 text-[10px] text-[#CCCCCC]">{videoCost ?? 20} credits · needs a photo</span>
           )}
         </div>
+
+        {activeTab === 'videos' && (
+          <div className="mb-3">
+            <QualityChoice
+              tier={tier}
+              resolution={resolution}
+              duration={duration}
+              imageCount={1}
+              onTier={setTier}
+              onResolution={setResolution}
+              onDuration={setDuration}
+            />
+          </div>
+        )}
 
         <div className="relative mb-4">
           <textarea
@@ -1227,8 +1271,8 @@ export const AIStudioPanel: React.FC<{
         ) : (
           <p className="rounded-lg border border-dashed border-[#555555] px-3 py-4 text-xs text-[#AAAAAA]">
             {activeTab === 'videos'
-              ? 'Videos you generate show up here. This calls the video function and needs RUNWARE_API_KEY.'
-              : 'Images you generate show up here. This calls OpenAI and needs OPENAI_API_KEY.'}
+              ? 'Videos you generate show up here. Select a photo on the canvas first.'
+              : 'Images you generate show up here. Each picture is 1 credit.'}
           </p>
         )}
 
@@ -1261,8 +1305,9 @@ export const AIStudioPanel: React.FC<{
           }`}
         >
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-          {busy ? 'Generating…' : GENERATE_LABEL[activeTab]}
+          {busy ? (rendering || 'Generating…') : `${GENERATE_LABEL[activeTab]} · ${activeTab === 'videos' ? `${videoCost ?? 20} credits` : '1 credit'}`}
         </button>
+        {rendering && !busy && <p className="mt-2 text-xs text-[#C8BEFF]">{rendering}</p>}
       </div>
     </div>
   );

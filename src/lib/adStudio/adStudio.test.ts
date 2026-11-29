@@ -5,7 +5,7 @@ import {
 } from './plan';
 import { ADVISTA_STYLES, linkStyleDraft, nameForLink, parseAdLink, styleById } from './styles';
 import { AD_FORMATS, formatById, nearestLength, sceneCountForLength, sizeFor } from './formats';
-import { blankSession, canSend, recentLabel, recentSessions } from './sessions';
+import { blankSession, canSend, fromRow, recentLabel, recentSessions, toRow } from './sessions';
 import { parseStyleAnswer } from './analyzeLink';
 import { checkFile } from './uploads';
 
@@ -121,13 +121,16 @@ describe('formats', () => {
     expect(formatById('feed').sizes[0].ratio).toBe('4:5');
     expect(formatById('video').sizes.map((size) => size.ratio)).toEqual(['9:16', '1:1']);
     expect(formatById('banner').sizes[0].ratio).toBe('16:9');
+    expect(formatById('story').defaultLength).toBe(5);
+    expect(formatById('story').defaultScenes).toBe(5);
+    expect(formatById('video').defaultScenes).toBe(5);
     expect(sizeFor(formatById('video'), '1:1').preset).toBe('instagramSquare');
     expect(sizeFor(formatById('video'), 'nope').ratio).toBe('9:16');
   });
 
   it('maps length to scenes and nearest option', () => {
     expect([5, 10, 15].map(sceneCountForLength)).toEqual([3, 4, 5]);
-    expect([4, 8, 14, 30].map(nearestLength)).toEqual([5, 10, 15, 15]);
+    expect([4, 8, 14, 30].map(nearestLength)).toEqual([5, 8, 12, 12]);
   });
 });
 
@@ -166,6 +169,12 @@ describe('sessions', () => {
     expect(canSend('   ', [])).toBe(false);
     expect(canSend('A shoe ad', [])).toBe(true);
     expect(canSend('', [{ id: '1', kind: 'image', name: 'a.png', url: 'x' }])).toBe(true);
+  });
+
+  it('keeps a pending render job so the next build can poll it', () => {
+    const job = { kind: 'video' as const, scopeKey: 'ad-studio:s:video', idempotencyKey: 'ad-studio:s:video:a1', requestId: 'job-9' };
+    const session = blankSession({ id: 's', status: 'building', renderJobs: [job] });
+    expect(fromRow(toRow('user-1', session)).renderJobs).toEqual([job]);
   });
 
   it('labels only plan, building and ready sessions on the Recent strip', () => {

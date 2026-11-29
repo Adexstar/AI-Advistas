@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   addShot, applyPreset, estimateCredits, fitShots, moveShot, parseShotPlan, planFromModel,
-  planToPrompt, removeShot, templatePlan, totalDuration, blankPlan, videoFailureMessage,
+  planToPrompt, removeShot, templatePlan, totalDuration, blankPlan, videoFailureMessage, videoPhotoRequest,
 } from './adVideoPlan';
+import { quoteVideo } from '@/services/billing/lockedPlan';
 
 describe('ad video director plan', () => {
   it('builds a template shot list whose times add up to the chosen length', () => {
@@ -62,11 +63,26 @@ describe('ad video director plan', () => {
     expect(sneaker.duration).toBe(15);
     expect(sneaker.aspect).toBe('1:1');
     expect(sneaker.category).toBe('fashion/sneakers');
-    expect(estimateCredits('one-shot', 10, 4)).toBe(3);
-    expect(estimateCredits('per-shot', 10, 4)).toBe(8);
+    expect(estimateCredits('one-shot', 10, 4)).toBe(40);
+    expect(estimateCredits('per-shot', 10, 4)).toBe(80);
     expect(videoFailureMessage('Plan limit reached')).toBe('Plan limit reached. The shot list is saved. The on-screen lines are on the timeline.');
-    expect(videoFailureMessage('Unauthorized')).toContain('RUNWARE_API_KEY');
-    expect(videoFailureMessage('Add RUNWARE_API_KEY.')).not.toContain('Add RUNWARE_API_KEY. Add');
+    expect(videoFailureMessage('Not enough credits')).toContain('Not enough credits');
+    expect(videoFailureMessage('Credits were returned.')).not.toContain('RUNWARE_API_KEY');
+    const base = blankPlan();
+    const shot = base.shots[0];
+    const filmed = (urls: string[], productImage = '') => blankPlan({
+      productImage,
+      shots: urls.map((frameUrl, index) => ({ ...shot, id: `s${index}`, frameUrl })),
+    });
+    const ends = videoPhotoRequest(filmed(['https://cdn.example/a.jpg', 'https://cdn.example/b.jpg']));
+    expect(ends).toMatchObject({ imageCount: 1, references: [], firstFrame: 'https://cdn.example/a.jpg', lastFrame: 'https://cdn.example/b.jpg' });
+    const extra = videoPhotoRequest(filmed(['https://cdn.example/a.jpg'], 'https://cdn.example/p.jpg'));
+    expect(extra.imageCount).toBe(2);
+    expect(extra.references).toEqual(['https://cdn.example/p.jpg', 'https://cdn.example/a.jpg']);
+    const attached = videoPhotoRequest(blankPlan({ productImage: 'blob:local' }), ['https://cdn.example/1.jpg', 'blob:skip', 'https://cdn.example/2.jpg']);
+    expect(attached.imageCount).toBe(2);
+    expect(quoteVideo({ plan: 'free', tier: 'good', resolution: '480p', duration: 5, imageCount: attached.imageCount, videoCount: 0, referenceVideoCount: 0 })).toMatchObject({ credits: 35, mode: 'reference' });
+    expect(quoteVideo({ plan: 'free', tier: 'good', resolution: '480p', duration: 5, imageCount: ends.imageCount, videoCount: 0, referenceVideoCount: 0 })).toMatchObject({ credits: 20, mode: 'i2v' });
     const refit = fitShots(sneaker.shots, 15);
     expect(totalDuration(refit)).toBe(15);
   });
