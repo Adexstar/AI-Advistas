@@ -53,13 +53,14 @@ async function generateSceneImages(ctx: BuildContext, plan: StudioPlan, notes: s
   const attempt = ctx.session.creditAttempt || 1;
   let done = 0;
   let firstError = '';
+  let stillRendering = false;
   const scenes = [];
   for (const scene of plan.scenes) {
     if (scene.imageUrl) {
       scenes.push(scene);
       continue;
     }
-    const { data, error } = await invokeGeneration('generate-ad-image', {
+    const { data, error, pending } = await invokeGeneration('generate-ad-image', {
       prompt: scene.visual,
       product,
       width: size.width,
@@ -67,9 +68,14 @@ async function generateSceneImages(ctx: BuildContext, plan: StudioPlan, notes: s
       count: 1,
       idempotencyKey: `ad-studio:${ctx.session.id}:image:${scene.id}:a${attempt}`,
       scopeKey: `ad-studio:${ctx.session.id}:image:${scene.id}`,
-    });
+    }, { onPending: () => ctx.onProgress(8 + Math.round((done / missing.length) * 42), 'Still rendering…') });
     done += 1;
-    ctx.onProgress(8 + Math.round((done / missing.length) * 42), `Making scene ${done} of ${missing.length}…`);
+    ctx.onProgress(8 + Math.round((done / missing.length) * 42), pending ? 'Still rendering…' : `Making scene ${done} of ${missing.length}…`);
+    if (pending) {
+      stillRendering = true;
+      scenes.push(scene);
+      continue;
+    }
     if (error || typeof data?.imageUrl !== 'string') {
       if (!firstError) firstError = error || (typeof data?.error === 'string' ? data.error : 'No picture was returned.');
       scenes.push(scene);
@@ -82,6 +88,7 @@ async function generateSceneImages(ctx: BuildContext, plan: StudioPlan, notes: s
     }
     scenes.push({ ...scene, imageUrl: data.imageUrl as string });
   }
+  if (stillRendering) notes.push('A scene picture is still rendering. This check did not start another one.');
   if (firstError) notes.push(`Some scene pictures were not made: ${firstError}`);
   return { ...plan, scenes };
 }
@@ -123,7 +130,7 @@ async function renderFilm(ctx: BuildContext, plan: StudioPlan, notes: string[]):
   });
   const attempt = ctx.session.creditAttempt || 1;
   try {
-    const { data, error } = await invokeGeneration('generate-ad-video', {
+    const { data, error, pending } = await invokeGeneration('generate-ad-video', {
       prompt: planToPrompt(adPlan),
       product: adPlan.productName,
       duration: choice.duration,
@@ -132,7 +139,11 @@ async function renderFilm(ctx: BuildContext, plan: StudioPlan, notes: string[]):
       ...(images.length >= 2 ? { references: images } : { firstFrame: images[0] }),
       idempotencyKey: `ad-studio:${ctx.session.id}:video:a${attempt}`,
       scopeKey: `ad-studio:${ctx.session.id}:video`,
-    });
+    }, { onPending: () => ctx.onProgress(64, 'Still rendering…') });
+    if (pending) {
+      notes.push('The video is still rendering. This check did not start another one.');
+      return undefined;
+    }
     if (error || typeof data?.videoUrl !== 'string') {
       throw new Error(error || (typeof data?.error === 'string' ? data.error : 'The video was not created.'));
     }

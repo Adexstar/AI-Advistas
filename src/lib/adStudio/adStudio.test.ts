@@ -121,6 +121,9 @@ describe('formats', () => {
     expect(formatById('feed').sizes[0].ratio).toBe('4:5');
     expect(formatById('video').sizes.map((size) => size.ratio)).toEqual(['9:16', '1:1']);
     expect(formatById('banner').sizes[0].ratio).toBe('16:9');
+    expect(formatById('story').defaultLength).toBe(5);
+    expect(formatById('story').defaultScenes).toBe(5);
+    expect(formatById('video').defaultScenes).toBe(5);
     expect(sizeFor(formatById('video'), '1:1').preset).toBe('instagramSquare');
     expect(sizeFor(formatById('video'), 'nope').ratio).toBe('9:16');
   });

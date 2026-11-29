@@ -245,7 +245,7 @@ export const TemplatesPanel: React.FC<{
     setBusy(true);
     try {
       const scope = `search-image:${prompt.trim().slice(0, 40)}`;
-      const { data: generated, error: genErrorMessage } = await invokeGeneration('generate-ad-image', {
+      const { data: generated, error: genErrorMessage, pending } = await invokeGeneration('generate-ad-image', {
         product: prompt.trim(),
         prompt: prompt.trim(),
         platform: (platform || 'instagram').toLowerCase(),
@@ -253,6 +253,10 @@ export const TemplatesPanel: React.FC<{
         idempotencyKey: generationKey(scope),
         scopeKey: scope,
       });
+      if (pending) {
+        toast({ title: 'Still rendering', description: 'The picture is still rendering. This check did not start another one.' });
+        return;
+      }
       generationDone(scope);
       const genError = genErrorMessage ? new Error(genErrorMessage) : null;
       if (genError) throw genError;
@@ -1137,6 +1141,7 @@ export const AIStudioPanel: React.FC<{
   const [prompt, setPrompt] = useState('');
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<string[]>([]);
+  const [rendering, setRendering] = useState('');
   const [tier, setTier] = useState<Tier>('good');
   const [resolution, setResolution] = useState<Resolution>('480p');
   const [duration, setDuration] = useState(5);
@@ -1154,15 +1159,20 @@ export const AIStudioPanel: React.FC<{
         throw new Error('Add a photo. Text alone cannot generate a video.');
       }
       const scope = `panel:${activeTab}:${prompt.trim().slice(0, 40)}`;
-      const { data, error } = await invokeGeneration(activeTab === 'videos' ? 'generate-ad-video' : 'generate-ad-image', {
+      const { data, error, pending } = await invokeGeneration(activeTab === 'videos' ? 'generate-ad-video' : 'generate-ad-image', {
         product: prompt.trim(),
         prompt: prompt.trim(),
         platform: (platform || 'instagram').toLowerCase(),
         ...(activeTab === 'videos' ? { firstFrame: photo, duration, tier, resolution } : { count: 1 }),
         idempotencyKey: generationKey(scope),
         scopeKey: scope,
-      });
+      }, { onPending: () => setRendering('Still rendering…') });
+      if (pending) {
+        setRendering('Still rendering…');
+        return;
+      }
       generationDone(scope);
+      setRendering('');
       if (error) throw new Error(error);
       const url = data?.videoUrl || data?.imageUrl || data?.url || data?.video || data?.image || data?.data?.[0]?.url;
       if (!url) throw new Error(typeof data?.error === 'string' ? data.error : 'No file was returned.');
@@ -1291,8 +1301,9 @@ export const AIStudioPanel: React.FC<{
           }`}
         >
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-          {busy ? 'Generating…' : `${GENERATE_LABEL[activeTab]} · ${activeTab === 'videos' ? `${videoCost ?? 20} credits` : '1 credit'}`}
+          {busy ? (rendering || 'Generating…') : `${GENERATE_LABEL[activeTab]} · ${activeTab === 'videos' ? `${videoCost ?? 20} credits` : '1 credit'}`}
         </button>
+        {rendering && !busy && <p className="mt-2 text-xs text-[#C8BEFF]">{rendering}</p>}
       </div>
     </div>
   );

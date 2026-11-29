@@ -254,7 +254,9 @@ export function legalVideoChoice(plan: PlanSlug, choice: { tier: Tier; resolutio
   const imageCount = choice.videoCount > 0 ? 0 : Math.min(4, Math.max(0, choice.imageCount));
   const videoCount = choice.videoCount > 0 ? 1 : 0;
   const mode = videoCount > 0 ? 'v2v' : imageCount >= 2 ? 'reference' : 'i2v';
-  const allowed = durationChoices(plan, tier, mode);
-  const duration = allowed.includes(choice.duration) ? choice.duration : (allowed[0] ?? 5);
+  const max = maxVideoSeconds(plan, tier, mode);
+  const ceiling = max >= 5 ? max : 5;
+  const requested = Number.isFinite(choice.duration) ? Math.round(choice.duration) : 5;
+  const duration = Math.min(ceiling, Math.max(5, requested));
   return { tier, resolution, duration, mode };
 }

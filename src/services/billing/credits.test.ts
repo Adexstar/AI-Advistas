@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createLedger } from '../../../supabase/functions/_shared/creditLedger.ts';
 import { falImageBody, falVideoBody } from '../../../supabase/functions/_shared/falRequest.ts';
 import { ENDPOINTS, FLUX_ENDPOINT, IDEOGRAM_ENDPOINT } from '../../../supabase/functions/_shared/falEndpoints.ts';
-import { planSlug, quoteImage, quoteVideo } from '../../../supabase/functions/_shared/lockedPlan.ts';
+import { legalVideoChoice, planSlug, quoteImage, quoteVideo } from '../../../supabase/functions/_shared/lockedPlan.ts';
 import { runCharged } from '../../../supabase/functions/_shared/runCharged.ts';
 import type { BeginInput } from '../../../supabase/functions/_shared/creditLedger.ts';
 
@@ -57,6 +57,15 @@ describe('locked credit prices', () => {
     expect(quoteVideo({ plan: 'pro', tier: 'best', resolution: '480p', duration: 12, imageCount: 1, videoCount: 0, referenceVideoCount: 0 }).ok).toBe(false);
     expect(quoteVideo({ plan: 'free', tier: 'good', resolution: '480p', duration: 5, imageCount: 0, videoCount: 0, referenceVideoCount: 0 }).ok).toBe(false);
     expect(quoteVideo({ plan: 'pro', tier: 'good', resolution: '480p', duration: 5, imageCount: 2, videoCount: 1, referenceVideoCount: 0 }).ok).toBe(false);
+    expect(legalVideoChoice('free', { tier: 'good', resolution: '480p', duration: 15, imageCount: 1, videoCount: 0 }).duration).toBe(5);
+    expect(legalVideoChoice('starter', { tier: 'good', resolution: '480p', duration: 15, imageCount: 1, videoCount: 0 }).duration).toBe(10);
+    expect(legalVideoChoice('starter', { tier: 'better', resolution: '480p', duration: 15, imageCount: 1, videoCount: 0 }).duration).toBe(8);
+    expect(legalVideoChoice('pro', { tier: 'good', resolution: '480p', duration: 15, imageCount: 1, videoCount: 0 }).duration).toBe(12);
+    expect(legalVideoChoice('pro', { tier: 'better', resolution: '720p', duration: 15, imageCount: 1, videoCount: 0 }).duration).toBe(12);
+    expect(legalVideoChoice('pro', { tier: 'best', resolution: '480p', duration: 15, imageCount: 1, videoCount: 0 }).duration).toBe(8);
+    expect(legalVideoChoice('pro', { tier: 'good', resolution: '480p', duration: 15, imageCount: 0, videoCount: 1 }).duration).toBe(8);
+    expect(legalVideoChoice('pro', { tier: 'good', resolution: '480p', duration: 3, imageCount: 1, videoCount: 0 }).duration).toBe(5);
+    expect(legalVideoChoice('pro', { tier: 'good', resolution: '480p', duration: 9, imageCount: 1, videoCount: 0 }).duration).toBe(9);
     expect(planSlug('enterprise', true)).toBe('pro');
     expect(planSlug('starter', true)).toBe('starter');
     expect(planSlug('pro', false)).toBe('free');

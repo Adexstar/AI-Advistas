@@ -51,7 +51,7 @@ export const AD_FORMATS: AdFormat[] = [
     sizes: [SIZE_9_16],
     lengths: [...VIDEO_LENGTHS],
     defaultLength: 5,
-    defaultScenes: 3,
+    defaultScenes: 5,
     description: 'A vertical video built from scenes on the timeline.',
   },
   {
@@ -61,7 +61,7 @@ export const AD_FORMATS: AdFormat[] = [
     sizes: [SIZE_9_16, SIZE_1_1],
     lengths: [...VIDEO_LENGTHS],
     defaultLength: 5,
-    defaultScenes: 3,
+    defaultScenes: 5,
     description: 'A video ad in tall or square format.',
   },
   {

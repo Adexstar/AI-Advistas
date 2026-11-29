@@ -1,7 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Download, Loader2, Plus, Sparkles, X } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { generationDone, generationKey, invokeGeneration } from '@/services/billing/invokeGeneration';
+import { QualityChoice } from '@/components/billing/QualityChoice';
+import type { VideoChoice } from './AdVideoFlow';
 import { readEdgeError } from '@/services/edgeError';
 import { StockBrowser } from '@/components/visual-editor/StockBrowser';
 import type { DirectorSequence } from '@/components/visual-editor/placeMedia';
@@ -48,6 +50,13 @@ export const AIStudioDock: React.FC<{
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [results, setResults] = useState<ResultItem[]>([]);
+  const [videoChoice, setVideoChoice] = useState<VideoChoice>({ tier: 'good', resolution: '480p', duration: 5 });
+  const [videoChoiceVersion, setVideoChoiceVersion] = useState(0);
+  const onVideoChoice = useCallback((next: VideoChoice) => {
+    setVideoChoice((current) => (
+      current.tier === next.tier && current.resolution === next.resolution && current.duration === next.duration ? current : next
+    ));
+  }, []);
 
   useEffect(() => {
     try {
@@ -137,7 +146,7 @@ export const AIStudioDock: React.FC<{
     const scope = `editor-image:${draft.prompt.slice(0, 40)}:${draft.outputs}`;
     try {
       if (draft.mode === 'image') {
-        const { data, error: imageError } = await invokeGeneration('generate-ad-image', {
+        const { data, error: imageError, pending } = await invokeGeneration('generate-ad-image', {
           prompt: draft.prompt,
           product: draft.prompt,
           width: size.width,
@@ -146,7 +155,11 @@ export const AIStudioDock: React.FC<{
           references,
           idempotencyKey: generationKey(scope),
           scopeKey: scope,
-        });
+        }, { onPending: () => setStatus('Still rendering…') });
+        if (pending) {
+          setStatus('Still rendering…');
+          return;
+        }
         generationDone(scope);
         if (imageError || !data?.imageUrl) throw new Error(imageError || (typeof data?.error === 'string' ? data.error : 'No image was returned.'));
         const urls: string[] = Array.isArray(data.images) ? data.images : [data.imageUrl];
@@ -158,28 +171,24 @@ export const AIStudioDock: React.FC<{
         const photo = references[0] || (firstFrame.startsWith('http') ? firstFrame : '');
         if (!photo && !references.length) throw new Error('Add a photo. Text alone cannot generate a video.');
         const videoScope = `editor-video:${draft.prompt.slice(0, 40)}`;
-        const { data, error: videoError } = await invokeGeneration('generate-ad-video', {
+        const { data, error: videoError, pending: videoPending } = await invokeGeneration('generate-ad-video', {
           prompt: draft.prompt,
           product: draft.prompt,
-          duration: draft.duration,
-          tier: 'good',
-          resolution: draft.resolution === '720p' ? '720p' : '480p',
+          duration: videoChoice.duration,
+          tier: videoChoice.tier,
+          resolution: videoChoice.resolution,
           ...(references.length >= 2 ? { references } : { firstFrame: photo, lastFrame: lastFrame.startsWith('http') ? lastFrame : '' }),
           idempotencyKey: generationKey(videoScope),
           scopeKey: videoScope,
-        });
+        }, { onPending: () => setStatus('Still rendering…') });
+        if (videoPending) {
+          setStatus('Still rendering…');
+          return;
+        }
         generationDone(videoScope);
         if (videoError) throw new Error(videoError);
-        let payload = data;
-        for (let attempt = 0; attempt < 6 && payload?.pending && payload?.taskUUID; attempt += 1) {
-          setStatus('Still rendering…');
-          await new Promise((resolve) => setTimeout(resolve, 3000));
-          const next = await supabase.functions.invoke('generate-ad-video', { body: { taskUUID: payload.taskUUID } });
-          if (next.error) throw new Error(await readEdgeError(next.error, 'The video status check failed.'));
-          payload = next.data;
-        }
-        if (!payload?.videoUrl) throw new Error(payload?.error || 'The video is still rendering. Try again in a moment.');
-        setResults((current) => [{ id: crypto.randomUUID(), kind: 'video', url: payload.videoUrl, prompt: draft.prompt }, ...current]);
+        if (typeof data?.videoUrl !== 'string') throw new Error(typeof data?.error === 'string' ? data.error : 'No video was returned.');
+        setResults((current) => [{ id: crypto.randomUUID(), kind: 'video', url: data.videoUrl as string, prompt: draft.prompt }, ...current]);
       }
       setStatus('');
     } catch (failure) {
@@ -211,12 +220,26 @@ export const AIStudioDock: React.FC<{
         ))}
       </div>
       {draft.mode === 'video' && (
-        <AdVideoFlow
-          compact={compact}
-          selectedUrl={selectedUrl}
-          configured={configured}
-          onPlace={(sequence) => onPlaceSequence?.(sequence)}
-        />
+        <>
+          <QualityChoice
+            tier={videoChoice.tier}
+            resolution={videoChoice.resolution}
+            duration={videoChoice.duration}
+            imageCount={1}
+            onTier={(tier) => { onVideoChoice({ ...videoChoice, tier }); setVideoChoiceVersion((version) => version + 1); }}
+            onResolution={(resolution) => { onVideoChoice({ ...videoChoice, resolution }); setVideoChoiceVersion((version) => version + 1); }}
+            onDuration={(duration) => { onVideoChoice({ ...videoChoice, duration }); setVideoChoiceVersion((version) => version + 1); }}
+          />
+          <AdVideoFlow
+            compact={compact}
+            selectedUrl={selectedUrl}
+            configured={configured}
+            choice={videoChoice}
+            choiceVersion={videoChoiceVersion}
+            onChoice={onVideoChoice}
+            onPlace={(sequence) => onPlaceSequence?.(sequence)}
+          />
+        </>
       )}
       {draft.mode === 'image' && !compact && (
         <>

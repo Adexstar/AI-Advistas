@@ -168,7 +168,7 @@ export interface PlanInput {
 }
 
 export function buildDurations(kind: OutputKind, length: number, count: number): number[] {
-  if (kind === 'video') return splitDuration(length || 15, count);
+  if (kind === 'video') return splitDuration(length || 5, count);
   return Array.from({ length: count }, () => 3);
 }
 

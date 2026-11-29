@@ -35,12 +35,12 @@ export async function generatePlan(input: PlanInput, options: { textModel?: bool
   if (options.textModel === false) return fallbackPlan(input);
   const format = formatById(input.formatId);
   const count = Math.min(MAX_SCENES, Math.max(MIN_SCENES, arcFor(input.style, format.kind === 'video' ? (input.length <= 5 ? 3 : input.length <= 10 ? 4 : 5) : format.defaultScenes).length));
-  const duration = format.kind === 'video' ? input.length || 15 : 10;
+  const duration = format.kind === 'video' ? input.length || 5 : 10;
   const references = input.imageUrls.filter((url) => url.startsWith('http')).slice(0, 4);
 
   const attempt = options.attempt || 1;
   const scope = `ad-studio:${options.sessionId || 'plan'}:plan`;
-  const { data, error } = await invokeGeneration('enhance-prompt', {
+  const { data, error, pending } = await invokeGeneration('enhance-prompt', {
     format: 'shots',
     mode: 'video',
     prompt: briefFor(input, count),
@@ -51,6 +51,11 @@ export async function generatePlan(input: PlanInput, options: { textModel?: bool
     idempotencyKey: `${scope}:a${attempt}`,
     scopeKey: scope,
   });
+
+  if (pending) {
+    const fallback = fallbackPlan(input);
+    return { ...fallback, note: 'The plan is still being written. These lines are the fallback until it finishes.' };
+  }
 
   if (error) {
     const message = error;
