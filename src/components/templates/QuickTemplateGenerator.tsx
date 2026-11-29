@@ -59,10 +59,10 @@ export const QuickTemplateGenerator: React.FC = () => {
       let imageUrl: string | undefined;
       let note = '';
       const image = await supabase.functions.invoke('generate-ad-image', {
-        body: { prompt, product: prompt, width: Math.min(format.width, 1024), height: Math.min(format.height, 1024), count: 1, references: references.filter((url) => url.startsWith('http')) },
+        body: { prompt, product: prompt, width: Math.min(format.width, 1024), height: Math.min(format.height, 1024), count: 1, references: references.filter((url) => url.startsWith('http')), idempotencyKey: `template:${crypto.randomUUID()}` },
       });
       if (image.error || typeof image.data?.imageUrl !== 'string') {
-        note = await readEdgeError(image.error, image.data?.error || 'Add RUNWARE_API_KEY or OPENAI_API_KEY for the picture. The layouts are still editable.');
+        note = await readEdgeError(image.error, image.data?.error || 'The picture was not generated. The layouts are still editable.');
       } else {
         imageUrl = image.data.imageUrl;
       }

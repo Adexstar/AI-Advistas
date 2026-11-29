@@ -6,6 +6,9 @@ import {
   formatClock, moveScene, planChips, removeScene, sceneStarts, updateMeta, updateScene,
   type Scene, type SceneType, type StudioPlan,
 } from '@/lib/adStudio/plan';
+import { formatById } from '@/lib/adStudio/formats';
+import { QualityChoice } from '@/components/billing/QualityChoice';
+import type { Resolution, Tier } from '@/services/billing/lockedPlan';
 
 interface Props {
   plan: StudioPlan;
@@ -15,6 +18,13 @@ interface Props {
   onRegenerate: () => void;
   onClose: () => void;
   approving?: boolean;
+  tier?: Tier;
+  resolution?: Resolution;
+  duration?: number;
+  imageCount?: number;
+  onTier?: (tier: Tier) => void;
+  onResolution?: (resolution: Resolution) => void;
+  onDuration?: (duration: number) => void;
 }
 
 const fieldClass = 'h-10 w-full min-w-0 rounded-lg border border-white/10 bg-[#15151b] px-3 text-[14px] text-white outline-none placeholder:text-white/30 focus:border-[#7d5cff]';
@@ -30,7 +40,7 @@ function Thumb({ scene }: { scene: Scene }) {
   );
 }
 
-export const PlanReview: React.FC<Props> = ({ plan, product, onChange, onApprove, onRegenerate, onClose, approving }) => {
+export const PlanReview: React.FC<Props> = ({ plan, product, onChange, onApprove, onRegenerate, onClose, approving, tier = 'good', resolution = '480p', duration = 5, imageCount = 0, onTier, onResolution, onDuration }) => {
   const [editing, setEditing] = useState(false);
   const [dragging, setDragging] = useState<number | null>(null);
   const rows = useRef<Array<HTMLElement | null>>([]);
@@ -243,6 +253,14 @@ export const PlanReview: React.FC<Props> = ({ plan, product, onChange, onApprove
       >
         Regenerate plan
       </button>
+      {formatById(plan.formatId).kind === 'video' && onTier && onResolution && onDuration && (
+        <div className="mt-5">
+          <QualityChoice tier={tier} resolution={resolution} duration={duration} imageCount={imageCount} onTier={onTier} onResolution={onResolution} onDuration={onDuration} />
+          {plan.scenes.some((scene) => !scene.imageUrl) && (
+            <p className="mt-1 text-[12px] text-white/45">{plan.scenes.filter((scene) => !scene.imageUrl).length} scene {plan.scenes.filter((scene) => !scene.imageUrl).length === 1 ? 'picture' : 'pictures'} · 1 credit each</p>
+          )}
+        </div>
+      )}
       <button
         type="button"
         onClick={onApprove}

@@ -62,11 +62,11 @@ describe('ad video director plan', () => {
     expect(sneaker.duration).toBe(15);
     expect(sneaker.aspect).toBe('1:1');
     expect(sneaker.category).toBe('fashion/sneakers');
-    expect(estimateCredits('one-shot', 10, 4)).toBe(3);
-    expect(estimateCredits('per-shot', 10, 4)).toBe(8);
+    expect(estimateCredits('one-shot', 10, 4)).toBe(40);
+    expect(estimateCredits('per-shot', 10, 4)).toBe(80);
     expect(videoFailureMessage('Plan limit reached')).toBe('Plan limit reached. The shot list is saved. The on-screen lines are on the timeline.');
-    expect(videoFailureMessage('Unauthorized')).toContain('RUNWARE_API_KEY');
-    expect(videoFailureMessage('Add RUNWARE_API_KEY.')).not.toContain('Add RUNWARE_API_KEY. Add');
+    expect(videoFailureMessage('Not enough credits')).toContain('Not enough credits');
+    expect(videoFailureMessage('Credits were returned.')).not.toContain('RUNWARE_API_KEY');
     const refit = fitShots(sneaker.shots, 15);
     expect(totalDuration(refit)).toBe(15);
   });

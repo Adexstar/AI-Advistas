@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
-import { readEdgeError } from '@/services/edgeError';
+import { generationDone, generationKey, invokeGeneration } from '@/services/billing/invokeGeneration';
+import { QualityChoice } from '@/components/billing/QualityChoice';
 import { StockBrowser } from '@/components/visual-editor/StockBrowser';
 import type { DirectorSequence } from '@/components/visual-editor/placeMedia';
 import { DIRECTOR_CATEGORIES, ENHANCE_SECRETS, type DirectorCategory } from './directorPrompt';
 import {
-  AD_ASPECTS, AD_DURATIONS, AD_GOALS, AD_PRESETS, AD_TRANSITIONS, AD_VIBES,
+  AD_ASPECTS, AD_GOALS, AD_PRESETS, AD_TRANSITIONS, AD_VIBES,
   addShot, applyPreset, blankPlan, estimateCredits, fitShots, moveShot, planFromModel,
   planToPrompt, readCurrentPlan, readNamedPlans, removeShot, rewriteShotFromTemplate, videoFailureMessage,
   saveCurrentPlan, saveNamedPlan, shotToPrompt, templatePlan,
@@ -14,7 +15,7 @@ import {
 } from './adVideoPlan';
 
 const TEMPLATE_NOTE = `Template. The text model was not available. Add ${ENHANCE_SECRETS.join(', ')}.`;
-const VIDEO_KEY = 'RUNWARE_API_KEY';
+const VIDEO_KEY = 'Generation is not configured. Nothing was generated and no credits were used.';
 
 export const AdVideoFlow: React.FC<{
   compact?: boolean;
@@ -90,12 +91,21 @@ export const AdVideoFlow: React.FC<{
   const frameFor = async (index: number) => {
     setBusy('frame');
     const shot = plan.shots[index];
-    const { data, error: invokeError } = await supabase.functions.invoke('generate-ad-image', {
-      body: { prompt: shot.action, product: plan.productName || shot.action, provider: configured.openai && !configured.runware ? 'openai' : 'runware', width: 768, height: plan.aspect === '16:9' ? 432 : plan.aspect === '1:1' ? 768 : 1024 },
+    const frameScope = `editor:${plan.id}:frame:${shot.id}`;
+    const { data, error: frameError } = await invokeGeneration('generate-ad-image', {
+      prompt: shot.action,
+      product: plan.productName || shot.action,
+      width: 1024,
+      height: plan.aspect === '16:9' ? 1024 : plan.aspect === '1:1' ? 1024 : 1280,
+      count: 1,
+      idempotencyKey: generationKey(frameScope),
+      scopeKey: frameScope,
     });
+    generationDone(frameScope);
+    const invokeError = frameError ? new Error(frameError) : null;
     setBusy(null);
-    if (invokeError || typeof data?.imageUrl !== 'string') {
-      const message = await readEdgeError(invokeError, data?.error || 'Add RUNWARE_API_KEY or OPENAI_API_KEY for this frame.');
+    if (frameError || typeof data?.imageUrl !== 'string') {
+      const message = frameError || (typeof data?.error === 'string' ? data.error : 'No picture was returned.');
       setShotNote((current) => ({ ...current, [shot.id]: message }));
       return;
     }
@@ -107,27 +117,43 @@ export const AdVideoFlow: React.FC<{
     setBusy('generate');
     setError('');
     saveCurrentPlan(plan);
-    const credits = estimateCredits(plan.generateMode, plan.duration, plan.shots.length);
-    if (configured.runware === false) {
-      setError(`Add ${VIDEO_KEY}. No video was created (${credits} credits were not used). The shot list is saved, and the on-screen lines are on the timeline.`);
+    const credits = estimateCredits(plan.generateMode, plan.duration, plan.shots.length, plan.resolution === '720p' ? '720p' : '480p', plan.quality);
+    if (!firstUrl(plan)) {
+      setError('Add a photo. Text alone cannot generate a video. The shot list is saved, and the on-screen lines are on the timeline.');
+      setBusy(null);
+      return;
+    }
+    if (configured.fal === false) {
+      setError(`${VIDEO_KEY} The shot list is saved, and the on-screen lines are on the timeline.`);
       await onPlace(sequenceFor(plan, {}));
       setBusy(null);
       return;
     }
     const videos: Record<string, string> = {};
     try {
-      const size = outputSize(plan.aspect, plan.resolution);
+      const size = outputSize(plan.aspect, plan.resolution === '720p' ? '720p' : '480p');
+      const resolution = plan.resolution === '720p' ? '720p' : '480p';
       if (plan.generateMode === 'one-shot') {
-        const url = await renderClip(planToPrompt(plan), plan.duration, firstUrl(plan), lastUrl(plan), plan.audio, size);
+        const scope = `editor:${plan.id}:film`;
+        const url = await renderClip(planToPrompt(plan), plan.duration, firstUrl(plan), lastUrl(plan), plan.audio, size, {
+          tier: plan.quality, resolution, idempotencyKey: generationKey(scope), scopeKey: scope,
+        });
+        generationDone(scope);
         if (url) videos[plan.shots[0]?.id || 'film'] = url;
       } else {
         for (const shot of plan.shots) {
-          const url = await renderClip(shotToPrompt(plan, shot), 5, https(shot.frameUrl) || https(plan.productImage), '', false, size);
+          const photo = https(shot.frameUrl) || https(plan.productImage);
+          if (!photo) continue;
+          const scope = `editor:${plan.id}:shot:${shot.id}`;
+          const url = await renderClip(shotToPrompt(plan, shot), 5, photo, '', false, size, {
+            tier: plan.quality, resolution, idempotencyKey: generationKey(scope), scopeKey: scope,
+          });
+          generationDone(scope);
           if (url) videos[shot.id] = url;
         }
       }
       const made = Object.keys(videos).length;
-      if (!made) throw new Error(`No video was returned. Add ${VIDEO_KEY}.`);
+      if (!made) throw new Error('No video was returned.');
       await onPlace(sequenceFor(plan, videos));
       setError('');
     } catch (failure) {
@@ -139,7 +165,7 @@ export const AdVideoFlow: React.FC<{
     }
   };
 
-  const cost = estimateCredits(plan.generateMode, plan.duration, plan.shots.length);
+  const cost = estimateCredits(plan.generateMode, plan.duration, plan.shots.length, plan.resolution === '720p' ? '720p' : '480p', plan.quality);
 
   return (
     <div data-testid="ad-video-flow" className="flex min-w-0 flex-col gap-3">
@@ -199,12 +225,17 @@ export const AdVideoFlow: React.FC<{
           {plan.source === 'model' && <p className="text-[11px] text-[#C8BEFF]">Written by the text model. You can edit every line.</p>}
           <div className="flex flex-wrap gap-1">
             {AD_ASPECTS.map((aspect) => <Chip key={aspect} active={plan.aspect === aspect} onClick={() => patch({ aspect: aspect as AdAspect })}>{aspect}</Chip>)}
-            {AD_DURATIONS.map((duration) => (
-              <Chip key={duration} active={plan.duration === duration} onClick={() => setPlan((current) => ({ ...current, duration: duration as AdDuration, shots: fitShots(current.shots, duration) }))}>{duration}s</Chip>
-            ))}
-            <Chip active={plan.resolution === '1080p'} onClick={() => patch({ resolution: plan.resolution === '1080p' ? '720p' : '1080p' })}>{plan.resolution}</Chip>
             <Chip active={plan.audio} onClick={() => patch({ audio: !plan.audio })}>Audio</Chip>
           </div>
+          <QualityChoice
+            tier={plan.quality}
+            resolution={plan.resolution === '720p' ? '720p' : '480p'}
+            duration={[5, 8, 10, 12].includes(plan.duration) ? plan.duration : 5}
+            imageCount={firstUrl(plan) ? 1 : 0}
+            onTier={(tier) => patch({ quality: tier })}
+            onResolution={(resolution) => patch({ resolution })}
+            onDuration={(duration) => setPlan((current) => ({ ...current, duration: duration as AdDuration, shots: fitShots(current.shots, duration) }))}
+          />
           <Field label="Look" value={plan.look} onChange={(look) => patch({ look })} />
           <Field label="Lighting" value={plan.lighting} onChange={(lighting) => patch({ lighting })} />
           <Field label="Music mood" value={plan.musicMood} onChange={(musicMood) => patch({ musicMood })} />
@@ -299,26 +330,35 @@ export function sequenceFor(plan: AdPlan, videos: Record<string, string>): Direc
 }
 
 export function outputSize(aspect: AdAspect, resolution: AdPlan['resolution']) {
-  const edge = resolution === '720p' ? 720 : 1080;
+  const edge = resolution === '720p' ? 720 : 480;
   if (aspect === '1:1') return { width: edge, height: edge };
   if (aspect === '16:9') return { width: edge, height: Math.round((edge * 9) / 16) };
   return { width: Math.round((edge * 9) / 16), height: edge };
 }
 
-export async function renderClip(prompt: string, duration: number, firstFrame: string, lastFrame: string, audio: boolean, size: { width: number; height: number }): Promise<string> {
-  const { data, error } = await supabase.functions.invoke('generate-ad-video', {
-    body: { prompt, product: prompt, duration, firstFrame, lastFrame, audio, width: size.width, height: size.height },
+export async function renderClip(
+  prompt: string,
+  duration: number,
+  firstFrame: string,
+  lastFrame: string,
+  _audio: boolean,
+  _size: { width: number; height: number },
+  spec: { tier?: AdPlan['quality']; resolution?: '480p' | '720p'; idempotencyKey?: string; scopeKey?: string } = {},
+): Promise<string> {
+  const { data, error } = await invokeGeneration('generate-ad-video', {
+    prompt,
+    product: prompt,
+    duration,
+    tier: spec.tier || 'good',
+    resolution: spec.resolution || '480p',
+    firstFrame,
+    lastFrame,
+    idempotencyKey: spec.idempotencyKey,
+    scopeKey: spec.scopeKey,
   });
-  if (error) throw new Error(await readEdgeError(error, `Add ${VIDEO_KEY}.`));
-  let payload = data;
-  for (let attempt = 0; attempt < 4 && payload?.pending && payload?.taskUUID; attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 3000));
-    const next = await supabase.functions.invoke('generate-ad-video', { body: { taskUUID: payload.taskUUID } });
-    if (next.error) throw new Error(await readEdgeError(next.error, 'The video status check failed.'));
-    payload = next.data;
-  }
-  if (typeof payload?.videoUrl !== 'string') throw new Error(payload?.error || `No video was returned. Add ${VIDEO_KEY}.`);
-  return payload.videoUrl;
+  if (error) throw new Error(error);
+  if (typeof data?.videoUrl !== 'string') throw new Error(typeof data?.error === 'string' ? data.error : 'No video was returned.');
+  return data.videoUrl;
 }
 
 const https = (url: string) => (url.startsWith('http') ? url : '');

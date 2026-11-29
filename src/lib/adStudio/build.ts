@@ -2,13 +2,12 @@
 // video formats (when a key exists), the design itself, and its saved record.
 // Anything that cannot run says what is missing instead of pretending.
 
-import { supabase } from '@/integrations/supabase/client';
-import { readEdgeError } from '@/services/edgeError';
+import { invokeGeneration } from '@/services/billing/invokeGeneration';
+import { legalVideoChoice, planSlug, type Resolution, type Tier } from '@/services/billing/lockedPlan';
 import { CreativeService, creativeDocument, withDesignMeta } from '@/services/creative/CreativeService';
 import { blankPlan, planToPrompt } from '@/components/visual-editor/studio/adVideoPlan';
-import { outputSize, renderClip } from '@/components/visual-editor/studio/AdVideoFlow';
 import { composeAd, type BrandContext } from './compose';
-import { formatById, nearestLength, sizeFor } from './formats';
+import { formatById, sizeFor } from './formats';
 import { deriveProduct, findOffer, totalSeconds, variationsOf, type StudioPlan } from './plan';
 import type { ProviderMap } from './providers';
 import type { StudioResult, StudioSession, StudioVariation } from './sessions';
@@ -19,6 +18,7 @@ export interface BuildContext {
   plan: StudioPlan;
   brand: BrandContext | null;
   providers: ProviderMap;
+  billingPlan?: string;
   onProgress: (percent: number, label: string) => void;
   /** Called as soon as the draft design exists so the session can point at it. */
   onDesign?: (designId: string) => void;
@@ -28,8 +28,6 @@ export interface BuildOutput {
   plan: StudioPlan;
   result: StudioResult;
 }
-
-const KEY_HINT = 'RUNWARE_API_KEY or OPENAI_API_KEY';
 
 function contentFor(session: StudioSession, plan: StudioPlan, status: 'draft' | 'finished', extra: Record<string, unknown> = {}) {
   const format = formatById(plan.formatId);
@@ -46,13 +44,13 @@ function contentFor(session: StudioSession, plan: StudioPlan, status: 'draft' | 
 async function generateSceneImages(ctx: BuildContext, plan: StudioPlan, notes: string[]): Promise<StudioPlan> {
   const missing = plan.scenes.filter((scene) => !scene.imageUrl);
   if (!missing.length) return plan;
-  if (!ctx.providers.image) {
-    notes.push(`Scene pictures need ${KEY_HINT}. Add a product photo or the key. Scenes without a picture use a brand-colour block.`);
+  if (ctx.providers.known && !ctx.providers.image) {
+    notes.push(`Scene pictures need a configured generation key. Add a product photo or set the key. Scenes without a picture use a brand-colour block.`);
     return plan;
   }
   const size = sizeFor(formatById(plan.formatId), plan.ratio);
-  const provider = ctx.providers.raw.openai && !ctx.providers.raw.runware ? 'openai' : 'runware';
   const product = deriveProduct(ctx.session.prompt, ctx.brand?.name);
+  const attempt = ctx.session.creditAttempt || 1;
   let done = 0;
   let firstError = '';
   const scenes = [];
@@ -61,16 +59,22 @@ async function generateSceneImages(ctx: BuildContext, plan: StudioPlan, notes: s
       scenes.push(scene);
       continue;
     }
-    const { data, error } = await supabase.functions.invoke('generate-ad-image', {
-      body: { prompt: scene.visual, product, provider, width: 768, height: Math.round((768 * size.height) / size.width) },
+    const { data, error } = await invokeGeneration('generate-ad-image', {
+      prompt: scene.visual,
+      product,
+      width: size.width,
+      height: size.height,
+      count: 1,
+      idempotencyKey: `ad-studio:${ctx.session.id}:image:${scene.id}:a${attempt}`,
+      scopeKey: `ad-studio:${ctx.session.id}:image:${scene.id}`,
     });
     done += 1;
     ctx.onProgress(8 + Math.round((done / missing.length) * 42), `Making scene ${done} of ${missing.length}…`);
     if (error || typeof data?.imageUrl !== 'string') {
-      if (!firstError) firstError = await readEdgeError(error, data?.error || 'No picture was returned.');
+      if (!firstError) firstError = error || (typeof data?.error === 'string' ? data.error : 'No picture was returned.');
       scenes.push(scene);
       // A plan limit will not clear by retrying the other scenes.
-      if (/limit reached/i.test(firstError)) {
+      if (/limit reached|not enough credits/i.test(firstError)) {
         scenes.push(...plan.scenes.slice(scenes.length));
         break;
       }
@@ -84,27 +88,56 @@ async function generateSceneImages(ctx: BuildContext, plan: StudioPlan, notes: s
 
 async function renderFilm(ctx: BuildContext, plan: StudioPlan, notes: string[]): Promise<string | undefined> {
   if (formatById(plan.formatId).kind !== 'video') return undefined;
-  if (!ctx.providers.video) {
-    notes.push('Video clips need RUNWARE_API_KEY. The scenes and text are on the timeline, ready for footage.');
+  if (ctx.providers.known && !ctx.providers.video) {
+    notes.push('Video generation is not configured. The scenes and text are on the timeline, ready for footage.');
+    return undefined;
+  }
+  const photos = ctx.session.files.filter((file) => (file.kind === 'image' || file.kind === 'logo') && file.url.startsWith('http')).map((file) => file.url).slice(0, 4);
+  const scenePhoto = plan.scenes.find((scene) => scene.imageUrl?.startsWith('http'))?.imageUrl || '';
+  const images = photos.length >= 2 ? photos : scenePhoto ? [scenePhoto] : photos;
+  if (!images.length) {
+    notes.push('Add a photo. Text alone cannot generate a video. The scenes and text are on the timeline.');
     return undefined;
   }
   ctx.onProgress(56, 'Rendering the video…');
   const aspect = (['9:16', '1:1', '16:9'].includes(plan.ratio) ? plan.ratio : '9:16') as '9:16' | '1:1' | '16:9';
+  const billing = planSlug(ctx.billingPlan || 'free', true);
+  const choice = legalVideoChoice(billing, {
+    tier: (ctx.session.quality || 'good') as Tier,
+    resolution: (ctx.session.resolution || '480p') as Resolution,
+    duration: ctx.session.length,
+    imageCount: images.length,
+    videoCount: 0,
+  });
   const adPlan = blankPlan({
     name: plan.title,
     productName: deriveProduct(ctx.session.prompt, ctx.brand?.name),
     aspect,
-    duration: nearestLength(totalSeconds(plan.scenes)),
+    duration: choice.duration as 5 | 8 | 10 | 12 | 15,
+    quality: choice.tier,
+    resolution: choice.resolution,
     shots: plan.scenes.map((scene) => ({
       id: scene.id, duration: scene.duration, camera: 'Steady', action: scene.visual,
       onScreenText: scene.text, transition: 'cut' as const, frameUrl: scene.imageUrl || '', from: 'model' as const,
     })),
   });
-  const first = plan.scenes.find((scene) => scene.imageUrl?.startsWith('http'))?.imageUrl || '';
+  const attempt = ctx.session.creditAttempt || 1;
   try {
-    const url = await renderClip(planToPrompt(adPlan), adPlan.duration, first, '', true, outputSize(aspect, '1080p'));
+    const { data, error } = await invokeGeneration('generate-ad-video', {
+      prompt: planToPrompt(adPlan),
+      product: adPlan.productName,
+      duration: choice.duration,
+      tier: choice.tier,
+      resolution: choice.resolution,
+      ...(images.length >= 2 ? { references: images } : { firstFrame: images[0] }),
+      idempotencyKey: `ad-studio:${ctx.session.id}:video:a${attempt}`,
+      scopeKey: `ad-studio:${ctx.session.id}:video`,
+    });
+    if (error || typeof data?.videoUrl !== 'string') {
+      throw new Error(error || (typeof data?.error === 'string' ? data.error : 'The video was not created.'));
+    }
     ctx.onProgress(84, 'Video ready');
-    return url;
+    return data.videoUrl;
   } catch (error) {
     const message = error instanceof Error ? error.message : 'The video was not created.';
     notes.push(`${message.replace(/[.\s]+$/, '')}. The scenes and text are on the timeline.`);

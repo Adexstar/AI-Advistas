@@ -1,4 +1,4 @@
-import { consumeAiQuota, json, requireUser } from "../_shared/guard.ts";
+import { json, requireUser } from "../_shared/guard.ts";
 import { buildDirectorPrompt, ENHANCE_SECRETS } from "../_shared/directorPrompt.ts";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 
@@ -10,10 +10,19 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   const gate = await requireUser(req);
   if (gate instanceof Response) return gate;
-  const denied = await consumeAiQuota(gate.client);
-  if (denied) return denied;
-
   const body = await req.json().catch(() => ({}));
+  // A missing text key is a local fallback, not a charged miss. Check it
+  // before the ledger so an unapplied migration does not block that fallback.
+  if (!textConfigured()) {
+    return json({ error: `Add ${ENHANCE_SECRETS.join(" or ")}.` }, 501);
+  }
+  const copyKey = typeof body.idempotencyKey === "string" && body.idempotencyKey ? body.idempotencyKey : crypto.randomUUID();
+  const { openAdCopy, finishAdCopy } = await import("../_shared/charge.ts");
+  const opened = await openAdCopy(gate.user.id, copyKey);
+  if (!opened.ok) return opened.response;
+  if (opened.replayPrompt) return json({ prompt: opened.replayPrompt });
+  if (opened.inFlight) return json({ status: "in_flight" }, 202);
+
   const mode = body.mode === "video" ? "video" : "image";
   const brief = buildDirectorPrompt({
     mode,
@@ -29,9 +38,11 @@ Deno.serve(async (req) => {
     // Reads the caption of a public ad post and describes its style. Text only.
     const text = typeof body.prompt === "string" ? body.prompt.slice(0, 2000) : "";
     try {
-      const result = await complete(text, [], STYLE_SYSTEM);
-      return json({ prompt: result.text, provider: result.provider });
-    } catch (error) {
+    const result = await complete(text, [], STYLE_SYSTEM);
+    await finishAdCopy(gate.user.id, opened.ledgerId, true, { prompt: result.text });
+    return json({ prompt: result.text, provider: result.provider });
+  } catch (error) {
+    await finishAdCopy(gate.user.id, opened.ledgerId, false);
       const message = error instanceof Error ? error.message : "Style analysis failed";
       const missing = message.includes("not configured");
       return json({ error: missing ? `Add ${ENHANCE_SECRETS.join(" or ")}.` : message }, missing ? 501 : 500);
@@ -44,13 +55,26 @@ Deno.serve(async (req) => {
 
   try {
     const result = await complete(ask, references, system);
+    await finishAdCopy(gate.user.id, opened.ledgerId, true, { prompt: result.text });
     return json({ prompt: result.text, provider: result.provider });
   } catch (error) {
+    await finishAdCopy(gate.user.id, opened.ledgerId, false);
     const message = error instanceof Error ? error.message : "Enhance failed";
     const missing = message.includes("not configured");
     return json({ error: missing ? `Add ${ENHANCE_SECRETS.join(" or ")}.` : message }, missing ? 501 : 500);
   }
 });
+
+function textConfigured(): boolean {
+  return Boolean(
+    Deno.env.get("GROQ_API_KEY")
+    || Deno.env.get("OPENAI_API_KEY")
+    || Deno.env.get("GOOGLE_GEMINI_API_KEY")
+    || Deno.env.get("GEMINI_API_KEY")
+    || Deno.env.get("ANTHROPIC_API_KEY")
+    || Deno.env.get("LOVABLE_API_KEY"),
+  );
+}
 
 async function complete(brief: string, references: string[], system = SYSTEM): Promise<{ text: string; provider: string }> {
   if (Deno.env.get("GROQ_API_KEY")) return { text: await chat("https://api.groq.com/openai/v1/chat/completions", Deno.env.get("GROQ_API_KEY")!, "openai/gpt-oss-120b", brief, [], system), provider: "groq" };

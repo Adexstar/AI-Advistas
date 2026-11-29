@@ -6,7 +6,7 @@ export const openaiImagesProvider: MediaProvider = {
   isConfigured: () => true,
   async generate(prompt: string, opts: Record<string, unknown> = {}): Promise<MediaAsset> {
     const { data, error } = await supabase.functions.invoke("generate-ad-image", {
-      body: { product: prompt, ...opts },
+      body: { product: prompt, prompt, idempotencyKey: `media:${crypto.randomUUID()}`, ...opts },
     });
     if (error) throw error;
     return {

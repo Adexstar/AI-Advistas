@@ -46,6 +46,9 @@ export interface StudioSession {
   formatId: FormatId;
   ratio: string;
   length: number;
+  quality: 'good' | 'better' | 'best';
+  resolution: '480p' | '720p';
+  creditAttempt: number;
   styleId: string | null;
   useBrandKit: boolean;
   files: AttachedFile[];
@@ -66,13 +69,16 @@ export const newSessionId = () =>
 
 export function blankSession(partial: Partial<StudioSession> = {}): StudioSession {
   const now = new Date().toISOString();
-  return {
+  const session: StudioSession = {
     id: newSessionId(),
     title: 'Untitled ad',
     prompt: '',
     formatId: DEFAULT_FORMAT,
     ratio: '9:16',
-    length: 15,
+    length: 5,
+    quality: 'good',
+    resolution: '480p',
+    creditAttempt: 1,
     styleId: null,
     useBrandKit: true,
     files: [],
@@ -85,6 +91,10 @@ export function blankSession(partial: Partial<StudioSession> = {}): StudioSessio
     error: null,
     ...partial,
   };
+  if (session.quality !== 'better' && session.quality !== 'best') session.quality = 'good';
+  if (session.resolution !== '720p') session.resolution = '480p';
+  if (!session.creditAttempt) session.creditAttempt = 1;
+  return session;
 }
 
 /** Label shown on the Recent strip. */
@@ -118,7 +128,10 @@ export function fromRow(row: Row): StudioSession {
     prompt: row.prompt ?? '',
     formatId: row.format ?? DEFAULT_FORMAT,
     ratio: row.settings?.ratio ?? '9:16',
-    length: Number(row.settings?.length ?? 15),
+    length: Number(row.settings?.length ?? 5),
+    quality: row.settings?.quality === 'better' || row.settings?.quality === 'best' ? row.settings.quality : 'good',
+    resolution: row.settings?.resolution === '720p' ? '720p' : '480p',
+    creditAttempt: Number(row.settings?.creditAttempt) || 1,
     styleId: row.style_id ?? null,
     useBrandKit: row.use_brand_kit !== false,
     files: Array.isArray(row.files) ? row.files : [],
@@ -146,7 +159,14 @@ export function toRow(userId: string, session: StudioSession): Row {
     status: session.status,
     result: session.result,
     design_id: session.designId,
-    settings: { ratio: session.ratio, length: session.length, error: session.error ?? null },
+    settings: {
+      ratio: session.ratio,
+      length: session.length,
+      quality: session.quality,
+      resolution: session.resolution,
+      creditAttempt: session.creditAttempt,
+      error: session.error ?? null,
+    },
   };
 }
 

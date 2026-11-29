@@ -14,7 +14,7 @@ export interface ProviderMap {
 }
 
 const TEXT_IDS = ['openai', 'gemini', 'groq', 'claude', 'lovable'];
-const IMAGE_IDS = ['runware', 'openai'];
+const IMAGE_IDS = ['fal', 'runware', 'openai'];
 
 export function summarizeProviders(raw: Record<string, boolean> | null): ProviderMap {
   if (!raw) return { known: false, text: false, image: false, video: false, raw: {} };
@@ -23,7 +23,7 @@ export function summarizeProviders(raw: Record<string, boolean> | null): Provide
     raw,
     text: TEXT_IDS.some((id) => raw[id] === true),
     image: IMAGE_IDS.some((id) => raw[id] === true),
-    video: raw.runware === true,
+    video: raw.fal === true,
   };
 }
 

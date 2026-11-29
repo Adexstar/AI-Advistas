@@ -5,7 +5,7 @@ import { DIRECTOR_CATEGORIES, type DirectorCategory } from './directorPrompt';
 
 export type StudioMode = 'image' | 'video';
 export type StudioAspect = '16:9' | '9:16' | '1:1' | '4:5' | '4:3' | '3:4';
-export type StudioResolution = '720p' | '1080p';
+export type StudioResolution = '480p' | '720p' | '1080p';
 
 export interface StudioModel {
   id: string;
@@ -51,7 +51,7 @@ export const STUDIO_MODELS: StudioModel[] = [
 ];
 
 export const ASPECTS: StudioAspect[] = ['16:9', '9:16', '1:1', '4:5', '4:3', '3:4'];
-export const RESOLUTIONS: StudioResolution[] = ['720p', '1080p'];
+export const RESOLUTIONS: StudioResolution[] = ['480p', '720p', '1080p'];
 export const VIDEO_DURATIONS = [5, 8, 10] as const;
 export const OUTPUT_COUNTS = [1, 2, 4] as const;
 
@@ -116,7 +116,7 @@ export function slotLimits(model: StudioModel, mode: StudioMode): SlotLimits {
 export function creditCost(mode: StudioMode, outputs: number, duration = 5): number {
   const count = Math.min(4, Math.max(1, outputs));
   if (mode === 'image') return count;
-  return count * (duration > 8 ? 3 : 2);
+  return 4 * duration * count;
 }
 
 export interface StudioDraft {
@@ -140,7 +140,7 @@ export function initialDraft(width: number, height: number, prompt = ''): Studio
     prompt,
     category: 'generic',
     aspect: aspectFromCanvas(width, height),
-    resolution: '720p',
+    resolution: '480p',
     duration: 5,
     outputs: 1,
     audio: false,

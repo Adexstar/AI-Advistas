@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronDown, Palette, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
+import { usePlan } from '@/hooks/usePlan';
 import { useBrandFonts, useBrandKits } from '@/hooks/useBrandKit';
 import { toast } from '@/hooks/use-toast';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -47,6 +48,7 @@ function messageOf(error: unknown, fallback: string) {
 
 const AdStudio: React.FC = () => {
   const { user } = useAuth();
+  const { currentPlan } = usePlan();
   const userId = user?.id ?? '';
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -144,7 +146,7 @@ const AdStudio: React.FC = () => {
         style: styleById(current.styleId, saved),
         brandName: current.useBrandKit ? kit?.name ?? null : null,
         imageUrls: imageUrlsOf(current.files),
-      }, { textModel: !status.known || status.text });
+      }, { textModel: !status.known || status.text, sessionId: current.id, attempt: current.creditAttempt || 1 });
       current = apply(current, { plan, title: plan.title, status: 'plan', error: null });
       if (runRef.current === run) setView('ready');
     } catch (error) {
@@ -171,6 +173,7 @@ const AdStudio: React.FC = () => {
         plan,
         brand: brandRef.current,
         providers: await providersNow(),
+        billingPlan: currentPlan,
         onProgress: (percent, label) => { if (runRef.current === run) setProgress({ percent, label }); },
         onDesign: (designId) => { current = apply(current, { designId }); },
       });
@@ -186,7 +189,7 @@ const AdStudio: React.FC = () => {
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [apply, queryClient, userId, providers]);
+  }, [apply, queryClient, userId, providers, currentPlan]);
 
   const openSession = useCallback((next: StudioSession) => {
     runRef.current += 1;
@@ -291,7 +294,13 @@ const AdStudio: React.FC = () => {
     if (!sendable) return;
     const base = sessionRef.current;
     const product = deriveProduct(base.prompt, base.useBrandKit ? kit?.name : null);
-    const next = apply(base, { title: product, plan: null, result: null, status: 'planning' }, false);
+    const next = apply(base, {
+      title: product,
+      plan: null,
+      result: null,
+      status: 'planning',
+      creditAttempt: base.plan || base.status !== 'draft' ? (base.creditAttempt || 1) + 1 : (base.creditAttempt || 1),
+    }, false);
     setSearchParams({ session: next.id }, { replace: true });
     try { localStorage.removeItem(draftKey(userId)); } catch { /* noop */ }
     void runPlan(next);
@@ -361,11 +370,12 @@ const AdStudio: React.FC = () => {
 
   const regenerate = () => {
     setConfirmRegen(false);
-    void runPlan(sessionRef.current);
+    const base = sessionRef.current;
+    void runPlan(apply(base, { creditAttempt: (base.creditAttempt || 1) + 1 }));
   };
 
   const retry = () => {
-    const base = sessionRef.current;
+    const base = apply(sessionRef.current, { creditAttempt: (sessionRef.current.creditAttempt || 1) + 1 });
     if (failure?.retry === 'build' && base.plan) void runBuild(base, base.plan);
     else void runPlan(base);
   };
@@ -438,6 +448,13 @@ const AdStudio: React.FC = () => {
         onApprove={approve}
         onRegenerate={() => (session.plan?.edited ? setConfirmRegen(true) : regenerate())}
         onClose={() => setView('ready')}
+        tier={session.quality}
+        resolution={session.resolution}
+        duration={session.length}
+        imageCount={imageUrlsOf(session.files).length}
+        onTier={(tier) => apply(sessionRef.current, { quality: tier })}
+        onResolution={(resolution) => apply(sessionRef.current, { resolution })}
+        onDuration={(length) => apply(sessionRef.current, { length })}
       />
     );
   } else if (view === 'building') {

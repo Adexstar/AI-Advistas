@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Download, Loader2, Plus, Sparkles, X } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
+import { generationDone, generationKey, invokeGeneration } from '@/services/billing/invokeGeneration';
 import { readEdgeError } from '@/services/edgeError';
 import { StockBrowser } from '@/components/visual-editor/StockBrowser';
 import type { DirectorSequence } from '@/components/visual-editor/placeMedia';
@@ -114,7 +115,7 @@ export const AIStudioDock: React.FC<{
     setBusy(null);
     setStatus('');
     if (invokeError || typeof data?.prompt !== 'string') {
-      setError(await studioError(invokeError, data, 'Enhance did not return a prompt. Deploy the enhance-prompt function. It uses GROQ_API_KEY, OPENAI_API_KEY, GOOGLE_GEMINI_API_KEY, ANTHROPIC_API_KEY, or LOVABLE_API_KEY.'));
+      setError(await studioError(invokeError, data, 'Enhance did not return a prompt.'));
       return;
     }
     set('prompt', data.prompt);
@@ -125,44 +126,53 @@ export const AIStudioDock: React.FC<{
       setError('Write a prompt first.');
       return;
     }
-    if (!model.implemented) {
-      setError(`${model.label} is not connected. Add ${model.secret}. Nothing was generated.`);
-      return;
-    }
-    if (configured[model.id] === false) {
-      setError(`Add ${model.secret}.`);
+    if (draft.mode === 'image' && configured.fal === false) {
+      setError('Generation is not configured. Nothing was generated and no credits were used.');
       return;
     }
     setBusy('create');
     setError('');
-    setStatus(draft.mode === 'video' ? 'Sending the clip to Runware…' : 'Creating…');
+    setStatus('Creating…');
     const references = images.map((item) => item.url).filter((url) => url.startsWith('http'));
+    const scope = `editor-image:${draft.prompt.slice(0, 40)}:${draft.outputs}`;
     try {
       if (draft.mode === 'image') {
-        const { data, error: invokeError } = await supabase.functions.invoke('generate-ad-image', {
-          body: { prompt: draft.prompt, product: draft.prompt, provider: model.id, width: size.width, height: size.height, count: draft.outputs, references },
+        const { data, error: imageError } = await invokeGeneration('generate-ad-image', {
+          prompt: draft.prompt,
+          product: draft.prompt,
+          width: size.width,
+          height: size.height,
+          count: draft.outputs,
+          references,
+          idempotencyKey: generationKey(scope),
+          scopeKey: scope,
         });
-        if (invokeError || !data?.imageUrl) throw new Error(await studioError(invokeError, data, 'No image was returned.'));
+        generationDone(scope);
+        if (imageError || !data?.imageUrl) throw new Error(imageError || (typeof data?.error === 'string' ? data.error : 'No image was returned.'));
         const urls: string[] = Array.isArray(data.images) ? data.images : [data.imageUrl];
         setResults((current) => [
           ...urls.filter((url) => typeof url === 'string').map((url) => ({ id: crypto.randomUUID(), kind: 'image' as const, url, prompt: draft.prompt })),
           ...current,
         ]);
-      } else if (model.id !== 'runware') {
-        const { data, error: invokeError } = await supabase.functions.invoke(`generate-${model.id}`, { body: { prompt: draft.prompt } });
-        if (invokeError || !data?.videoUrl) throw new Error(await studioError(invokeError, data, `${model.label} did not return a video.`));
-        setResults((current) => [{ id: crypto.randomUUID(), kind: 'video', url: data.videoUrl, prompt: draft.prompt }, ...current]);
       } else {
-        const { data, error: invokeError } = await supabase.functions.invoke('generate-ad-video', {
-          body: {
-            prompt: draft.prompt, product: draft.prompt, width: size.width, height: size.height, duration: draft.duration,
-            audio: draft.audio && slots.audio > 0, references, firstFrame, lastFrame,
-          },
+        const photo = references[0] || (firstFrame.startsWith('http') ? firstFrame : '');
+        if (!photo && !references.length) throw new Error('Add a photo. Text alone cannot generate a video.');
+        const videoScope = `editor-video:${draft.prompt.slice(0, 40)}`;
+        const { data, error: videoError } = await invokeGeneration('generate-ad-video', {
+          prompt: draft.prompt,
+          product: draft.prompt,
+          duration: draft.duration,
+          tier: 'good',
+          resolution: draft.resolution === '720p' ? '720p' : '480p',
+          ...(references.length >= 2 ? { references } : { firstFrame: photo, lastFrame: lastFrame.startsWith('http') ? lastFrame : '' }),
+          idempotencyKey: generationKey(videoScope),
+          scopeKey: videoScope,
         });
-        if (invokeError) throw new Error(await studioError(invokeError, data, 'Video was not started. Add RUNWARE_API_KEY.'));
+        generationDone(videoScope);
+        if (videoError) throw new Error(videoError);
         let payload = data;
         for (let attempt = 0; attempt < 6 && payload?.pending && payload?.taskUUID; attempt += 1) {
-          setStatus('Runware is still rendering…');
+          setStatus('Still rendering…');
           await new Promise((resolve) => setTimeout(resolve, 3000));
           const next = await supabase.functions.invoke('generate-ad-video', { body: { taskUUID: payload.taskUUID } });
           if (next.error) throw new Error(await readEdgeError(next.error, 'The video status check failed.'));
@@ -210,20 +220,6 @@ export const AIStudioDock: React.FC<{
       )}
       {draft.mode === 'image' && !compact && (
         <>
-          <label className="block text-[11px] text-[#AAAAAA]">
-            Model
-            <select
-              value={model.id}
-              onChange={(event) => set('modelId', event.target.value)}
-              className="mt-1 h-9 w-full rounded-lg border border-[#555555] bg-[#2D2D2D] px-2 text-sm text-white"
-            >
-              {models.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.label}{configured[item.id] === false ? ` · needs ${item.secret}` : ''}{!item.implemented ? ' · not connected' : ''}
-                </option>
-              ))}
-            </select>
-          </label>
           <div className="flex gap-1 rounded-lg bg-[#1A1A1A] p-1">
             {(['reference', 'keyframe'] as const).map((tab) => (
               <button key={tab} type="button" onClick={() => set('tab', tab)} className={`h-8 flex-1 rounded-md text-xs font-semibold capitalize ${draft.tab === tab ? 'bg-[#3D3D3D] text-white' : 'text-[#AAAAAA]'}`}>
@@ -354,7 +350,6 @@ async function studioError(invokeError: unknown, data: { error?: string } | null
   const fromEdge = await readEdgeError(invokeError, '');
   const raw = fromBody || fromEdge;
   if (!raw || /non-2xx|not found|failed to send/i.test(raw)) return fallback;
-  if (/not configured/i.test(raw) && !/API_KEY/.test(raw)) return `${raw} The image key is OPENAI_API_KEY. The video key is RUNWARE_API_KEY.`;
   return raw;
 }
 

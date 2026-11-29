@@ -127,7 +127,7 @@ describe('formats', () => {
 
   it('maps length to scenes and nearest option', () => {
     expect([5, 10, 15].map(sceneCountForLength)).toEqual([3, 4, 5]);
-    expect([4, 8, 14, 30].map(nearestLength)).toEqual([5, 10, 15, 15]);
+    expect([4, 8, 14, 30].map(nearestLength)).toEqual([5, 8, 12, 12]);
   });
 });
 

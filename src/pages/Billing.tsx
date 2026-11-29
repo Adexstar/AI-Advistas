@@ -14,7 +14,7 @@ import { readCheckoutError } from "@/services/billing/checkoutError";
 
 const Billing = () => {
   const { user } = useAuth();
-  const { currentPlan, loading, getUsageForFeature, getLimitForFeature, refresh } = usePlan();
+  const { currentPlan, loading, creditBalance, getUsageForFeature, getLimitForFeature, refresh } = usePlan();
   const [searchParams] = useSearchParams();
   const [upgrading, setUpgrading] = useState<string | null>(null);
   const [paymentsUnavailable, setPaymentsUnavailable] = useState(false);
@@ -161,11 +161,11 @@ const Billing = () => {
               <div className="flex justify-between text-sm">
                 <span>AI Generations</span>
                 <span>
-                  {getUsageForFeature('ai_generations')} / {getLimitForFeature('ai_generations') === -1 ? '∞' : getLimitForFeature('ai_generations')}
+                  {creditBalance ? creditBalance.spentMonth : getUsageForFeature('ai_generations')} / {creditBalance ? creditBalance.monthlyAllowance : getLimitForFeature('ai_generations') === -1 ? '∞' : getLimitForFeature('ai_generations')}
                 </span>
               </div>
               <Progress 
-                value={getLimitForFeature('ai_generations') === -1 ? 0 : (getUsageForFeature('ai_generations') / getLimitForFeature('ai_generations')) * 100} 
+                value={creditBalance ? (creditBalance.spentMonth / Math.max(1, creditBalance.monthlyAllowance)) * 100 : getLimitForFeature('ai_generations') === -1 ? 0 : (getUsageForFeature('ai_generations') / getLimitForFeature('ai_generations')) * 100} 
                 className="h-2" 
               />
             </div>

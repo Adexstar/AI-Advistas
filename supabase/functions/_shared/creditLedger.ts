@@ -1,0 +1,259 @@
+// In-memory twin of the credit ledger. Tests run this. The migration applies
+// the same rules in Postgres. A hold is committed before the provider call
+// and returned in full when the provider fails.
+
+import {
+  ALLOWANCES, MESSAGES, quoteCopy, quoteImage, quoteVideo,
+  type ImageRequest, type PlanSlug, type Quote, type VideoRequest,
+} from './lockedPlan.ts';
+
+export type LedgerStatus = 'pending' | 'success' | 'failed' | 'refunded';
+
+export interface LedgerRow {
+  id: string;
+  userId: string;
+  idempotencyKey: string;
+  scopeKey: string | null;
+  job: string;
+  tier: string | null;
+  mode: string;
+  duration: number | null;
+  resolution: string | null;
+  quantity: number;
+  width: number;
+  height: number;
+  credits: number;
+  estimatedCost: number;
+  actualCost: number | null;
+  endpoint: string | null;
+  providerJobId: string | null;
+  statusUrl: string | null;
+  responseUrl: string | null;
+  status: LedgerStatus;
+  result: unknown;
+  error: string | null;
+}
+
+export interface Account {
+  userId: string;
+  plan: PlanSlug;
+  spentMonth: number;
+  spentDay: number;
+  monthKey: string;
+  dayKey: string;
+}
+
+export interface BeginInput {
+  userId: string;
+  plan: PlanSlug;
+  now?: Date;
+  job: 'video' | 'image' | 'ad_copy';
+  video?: VideoRequest;
+  image?: ImageRequest;
+  idempotencyKey: string;
+  scopeKey?: string | null;
+}
+
+export interface BeginOk {
+  ok: true;
+  replay: boolean;
+  inFlight: boolean;
+  ledgerId: string;
+  status: LedgerStatus;
+  credits: number;
+  endpoint: string | null;
+  estimatedCost: number;
+  mode: string;
+  duration: number | null;
+  resolution: string | null;
+  width: number;
+  height: number;
+  quantity: number;
+  providerJobId: string | null;
+  result: unknown;
+  statusUrl: string | null;
+  responseUrl: string | null;
+}
+
+export interface BeginNo {
+  ok: false;
+  code: string;
+  message: string;
+}
+
+export type BeginResult = BeginOk | BeginNo;
+
+let sequence = 0;
+
+export function createLedger() {
+  const accounts = new Map<string, Account>();
+  const rows: LedgerRow[] = [];
+
+  function account(userId: string, plan: PlanSlug, now: Date): Account {
+    const monthKey = utcKey(now, 'month');
+    const dayKey = utcKey(now, 'day');
+    let row = accounts.get(userId);
+    if (!row) {
+      row = { userId, plan, spentMonth: 0, spentDay: 0, monthKey, dayKey };
+      accounts.set(userId, row);
+      return row;
+    }
+    row.plan = plan;
+    if (row.monthKey !== monthKey) {
+      row.spentMonth = 0;
+      row.monthKey = monthKey;
+    }
+    if (row.dayKey !== dayKey) {
+      row.spentDay = 0;
+      row.dayKey = dayKey;
+    }
+    return row;
+  }
+
+  function replay(row: LedgerRow): BeginOk {
+    return {
+      ok: true,
+      replay: true,
+      inFlight: row.status === 'pending' && !row.providerJobId,
+      ledgerId: row.id,
+      status: row.status,
+      credits: row.credits,
+      endpoint: row.endpoint,
+      estimatedCost: row.estimatedCost,
+      mode: row.mode,
+      duration: row.duration,
+      resolution: row.resolution as BeginOk['resolution'],
+      width: row.width,
+      height: row.height,
+      quantity: row.quantity,
+      providerJobId: row.providerJobId,
+      result: row.result,
+      statusUrl: row.statusUrl,
+      responseUrl: row.responseUrl,
+    };
+  }
+
+  function begin(input: BeginInput): BeginResult {
+    if (!input.idempotencyKey) return { ok: false, code: 'invalid', message: MESSAGES.missingKey };
+    const now = input.now ?? new Date();
+    const existing = rows.find((row) => row.userId === input.userId && row.idempotencyKey === input.idempotencyKey);
+    if (existing) return replay(existing);
+    if (input.scopeKey) {
+      const open = rows.find((row) => row.userId === input.userId && row.scopeKey === input.scopeKey && (row.status === 'pending' || row.status === 'success'));
+      if (open) return replay(open);
+    }
+
+    const quote = input.job === 'ad_copy'
+      ? quoteCopy()
+      : input.job === 'image'
+        ? quoteImage(input.image || { plan: input.plan, textInImage: false, speed: 'turbo', width: 1024, height: 1024, quantity: 1 })
+        : quoteVideo(input.video || { plan: input.plan, tier: 'good', resolution: '480p', duration: 5, imageCount: 0, videoCount: 0, referenceVideoCount: 0 });
+    if (!quote.ok) return { ok: false, code: quote.code, message: quote.message };
+
+    const holder = account(input.userId, input.plan, now);
+    const limits = ALLOWANCES[input.plan];
+    if (quote.credits > 0 && (holder.spentMonth + quote.credits > limits.month || holder.spentDay + quote.credits > limits.day)) {
+      return { ok: false, code: 'insufficient_credits', message: MESSAGES.insufficient };
+    }
+
+    const row: LedgerRow = {
+      id: `led_${++sequence}`,
+      userId: input.userId,
+      idempotencyKey: input.idempotencyKey,
+      scopeKey: input.scopeKey ?? null,
+      job: input.job,
+      tier: quote.tier,
+      mode: quote.mode,
+      duration: quote.duration,
+      resolution: quote.resolution,
+      quantity: quote.quantity,
+      width: quote.width,
+      height: quote.height,
+      credits: quote.credits,
+      estimatedCost: quote.estimatedCost,
+      actualCost: null,
+      endpoint: quote.endpoint,
+      providerJobId: null,
+      statusUrl: null,
+      responseUrl: null,
+      status: 'pending',
+      result: null,
+      error: null,
+    };
+    rows.push(row);
+    holder.spentMonth += quote.credits;
+    holder.spentDay += quote.credits;
+    return { ...replay(row), replay: false, inFlight: false };
+  }
+
+  function settle(ledgerId: string, outcome: 'success' | 'failed' | 'pending', extra: {
+    providerJobId?: string | null;
+    statusUrl?: string | null;
+    responseUrl?: string | null;
+    result?: unknown;
+    actualCost?: number | null;
+    error?: string | null;
+    now?: Date;
+  } = {}): LedgerRow | null {
+    const row = rows.find((item) => item.id === ledgerId);
+    if (!row) return null;
+    if (outcome === 'pending') {
+      if (row.status === 'pending') {
+        if (extra.providerJobId) row.providerJobId = extra.providerJobId;
+        if (extra.statusUrl) row.statusUrl = extra.statusUrl;
+        if (extra.responseUrl) row.responseUrl = extra.responseUrl;
+      }
+      return row;
+    }
+    if (outcome === 'success') {
+      if (row.status === 'refunded') {
+        const holder = account(row.userId, accounts.get(row.userId)?.plan || 'free', extra.now ?? new Date());
+        holder.spentMonth += row.credits;
+        holder.spentDay += row.credits;
+      }
+      if (row.status !== 'success') row.status = 'success';
+      if (extra.result !== undefined) row.result = extra.result;
+      if (extra.actualCost !== undefined) row.actualCost = extra.actualCost;
+      if (extra.providerJobId) row.providerJobId = extra.providerJobId;
+      return row;
+    }
+    if (row.status === 'success') return row;
+    if (row.status === 'pending') {
+      const holder = account(row.userId, accounts.get(row.userId)?.plan || 'free', extra.now ?? new Date());
+      holder.spentMonth = Math.max(0, holder.spentMonth - row.credits);
+      holder.spentDay = Math.max(0, holder.spentDay - row.credits);
+      row.status = 'refunded';
+      row.error = extra.error ?? null;
+    }
+    return row;
+  }
+
+  function byJob(userId: string, jobId: string): LedgerRow | undefined {
+    return rows.find((row) => row.userId === userId && row.providerJobId === jobId);
+  }
+
+  return { begin, settle, account: (userId: string) => accounts.get(userId), rows, byJob };
+}
+
+export type CreditLedger = ReturnType<typeof createLedger>;
+
+export function utcKey(now: Date, part: 'month' | 'day'): string {
+  const iso = now.toISOString();
+  return part === 'month' ? iso.slice(0, 7) : iso.slice(0, 10);
+}
+
+export function quoteOf(result: BeginOk): Quote {
+  return {
+    ok: true,
+    credits: result.credits,
+    estimatedCost: result.estimatedCost,
+    endpoint: result.endpoint,
+    mode: result.mode as Quote['mode'],
+    tier: result.tier as Quote['tier'],
+    duration: result.duration,
+    resolution: result.resolution as Quote['resolution'],
+    width: result.width,
+    height: result.height,
+    quantity: result.quantity,
+  };
+}

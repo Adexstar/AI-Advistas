@@ -40,17 +40,13 @@ export async function requireAdmin(req: Request): Promise<Authed | Response> {
   return gate;
 }
 
-/** Returns a denial response, or null when the signed-in user still has quota. */
+/**
+ * Ad copy and other text calls. Credits are 0. This does not increment
+ * user_usage. If the ledger function is missing, the text model is not called.
+ */
 export async function consumeAiQuota(client: SupabaseClient): Promise<Response | null> {
-  const { data, error } = await client.rpc("consume_quota", { p_feature: "ai_generations" });
-  if (error) return json({ error: "Could not check your plan limit. Apply the quota migration and try again." }, 503);
-  const result = (data ?? {}) as { allowed?: boolean; used?: number; limit?: number };
-  if (!result.allowed) {
-    return json({
-      error: "Plan limit reached",
-      used: result.used ?? null,
-      limit: result.limit ?? null,
-    }, 402);
-  }
-  return null;
+  const { data } = await client.auth.getUser();
+  if (!data.user) return json({ error: "Sign in required" }, 401);
+  const { allowAdCopy } = await import("./charge.ts");
+  return allowAdCopy(data.user.id, null);
 }

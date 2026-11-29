@@ -10,7 +10,7 @@ import {
 } from './directorPrompt';
 
 export const AD_ASPECTS = ['9:16', '1:1', '16:9'] as const;
-export const AD_DURATIONS = [5, 10, 15] as const;
+export const AD_DURATIONS = [5, 8, 10, 12, 15] as const;
 export const AD_VIBES = ['Clean', 'Bold', 'Warm', 'Quiet', 'Night'] as const;
 export const AD_GOALS = ['Launch', 'Offer', 'Visit', 'App install', 'Listing'] as const;
 export const AD_TRANSITIONS = ['cut', 'dissolve', 'match cut'] as const;
@@ -46,7 +46,8 @@ export interface AdPlan {
   category: DirectorCategory;
   aspect: AdAspect;
   duration: AdDuration;
-  resolution: '720p' | '1080p';
+  resolution: '480p' | '720p' | '1080p';
+  quality: 'good' | 'better' | 'best';
   audio: boolean;
   look: string;
   lighting: string;
@@ -141,7 +142,7 @@ export function fitShots(shots: AdShot[], total: number): AdShot[] {
 
 export function blankPlan(partial: Partial<AdPlan> = {}): AdPlan {
   const category = partial.category && DIRECTOR_CATEGORIES.includes(partial.category) ? partial.category : 'generic';
-  const duration = (AD_DURATIONS.includes(partial.duration as AdDuration) ? partial.duration : 10) as AdDuration;
+  const duration = (AD_DURATIONS.includes(partial.duration as AdDuration) ? partial.duration : 5) as AdDuration;
   const plan: AdPlan = {
     id: partial.id || newId(),
     name: partial.name || 'Untitled ad',
@@ -153,7 +154,8 @@ export function blankPlan(partial: Partial<AdPlan> = {}): AdPlan {
     category,
     aspect: partial.aspect || '9:16',
     duration,
-    resolution: partial.resolution || '1080p',
+    resolution: partial.resolution || '480p',
+    quality: partial.quality === 'better' || partial.quality === 'best' ? partial.quality : 'good',
     audio: partial.audio ?? true,
     look: partial.look || CATEGORY_SETTING[category],
     lighting: partial.lighting || CATEGORY_LIGHT[category],
@@ -303,14 +305,13 @@ export function videoFailureMessage(raw: string): string {
   const cleaned = raw.replace(/\s+/g, ' ').trim() || 'The video was not created.';
   const message = /[.!?]$/.test(cleaned) ? cleaned : `${cleaned}.`;
   const saved = 'The shot list is saved. The on-screen lines are on the timeline.';
-  if (/plan limit/i.test(message)) return `${message} ${saved}`;
-  const named = /RUNWARE_API_KEY/.test(message) ? message : `${message} Add RUNWARE_API_KEY.`;
-  return `${named} ${saved}`;
+  return `${message} ${saved}`;
 }
 
-export function estimateCredits(mode: GenerateMode, duration: number, shots: number): number {
-  if (mode === 'one-shot') return duration > 8 ? 3 : 2;
-  return Math.max(1, Math.min(6, shots)) * 2;
+export function estimateCredits(mode: GenerateMode, duration: number, shots: number, resolution: '480p' | '720p' = '480p', tier: 'good' | 'better' | 'best' = 'good'): number {
+  const perSecond = tier === 'best' ? 22 : tier === 'better' ? (resolution === '720p' ? 11 : 7) : (resolution === '720p' ? 6 : 4);
+  if (mode === 'one-shot') return perSecond * duration;
+  return Math.max(1, shots) * perSecond * 5;
 }
 
 export function planToPrompt(plan: AdPlan): string {

@@ -1,0 +1,137 @@
+// Builds the fal request body for a quote. Resolution and sound are set
+// explicitly. Reference videos are never included.
+
+import type { Quote } from './lockedPlan.ts';
+
+export interface FalJobInput {
+  prompt: string;
+  images: string[];
+  videoUrl?: string;
+  speed?: 'turbo' | 'balanced';
+}
+
+export function falVideoBody(quote: Quote, job: FalJobInput): Record<string, unknown> {
+  const endpoint = quote.endpoint || '';
+  const prompt = job.prompt;
+  if (endpoint.includes('image-to-video') && !(job.images || []).some((url) => url.startsWith('http'))) {
+    throw new Error('Add a photo or a video. Text alone cannot generate a video.');
+  }
+  if (endpoint.includes('reference-to-video') && (job.images || []).filter((url) => url.startsWith('http')).length < 2) {
+    throw new Error('Add a photo or a video. Text alone cannot generate a video.');
+  }
+  if (endpoint.includes('edit-video') || endpoint.includes('video-to-video')) {
+    if (!job.videoUrl || !job.videoUrl.startsWith('http')) throw new Error('Add a photo or a video. Text alone cannot generate a video.');
+  }
+  const images = (job.images || []).filter((url) => url.startsWith('http')).slice(0, 4);
+  const resolution = quote.resolution === '720p' ? '720p' : '480p';
+  const duration = quote.duration ?? 5;
+
+  if (endpoint === 'minimax/h3-max-turbo/image-to-video' || endpoint === 'minimax/h3-max/image-to-video') {
+    return {
+      prompt,
+      image_url: images[0],
+      ...(images[1] ? { end_image_url: images[1] } : {}),
+      duration,
+      resolution: resolution === '720p' ? '768P' : '480P',
+      prompt_expansion_mode: 'disabled',
+    };
+  }
+  if (endpoint === 'minimax/h3-max-turbo/reference-to-video') {
+    return {
+      prompt,
+      reference_image_urls: images,
+      duration,
+      resolution: resolution === '720p' ? '768P' : '480P',
+      prompt_expansion_mode: 'disabled',
+    };
+  }
+  if (endpoint === 'alibaba/wan-3.0/reference-to-video') {
+    return {
+      prompt,
+      reference_image_urls: images,
+      duration,
+      resolution,
+      audio: true,
+      enable_prompt_expansion: false,
+    };
+  }
+  if (endpoint === 'fal-ai/kling-video/v3/pro/image-to-video') {
+    return {
+      prompt,
+      start_image_url: images[0],
+      ...(images[1] ? { end_image_url: images[1] } : {}),
+      duration: String(duration),
+      generate_audio: true,
+    };
+  }
+  if (endpoint === 'fal-ai/kling-video/o3/pro/reference-to-video') {
+    return {
+      prompt,
+      image_urls: images,
+      duration: String(duration),
+      generate_audio: true,
+    };
+  }
+  if (endpoint === 'xai/grok-imagine-video/edit-video') {
+    return {
+      prompt,
+      video_url: job.videoUrl,
+      resolution,
+    };
+  }
+  if (endpoint.includes('video-to-video/edit')) {
+    return {
+      prompt,
+      video_url: job.videoUrl,
+      keep_audio: true,
+    };
+  }
+  throw new Error('No generation route for this choice.');
+}
+
+export function falImageBody(quote: Quote, job: FalJobInput): Record<string, unknown> {
+  const size = { width: quote.width, height: quote.height };
+  if (quote.mode === 'ideogram') {
+    return {
+      prompt: job.prompt,
+      image_size: size,
+      rendering_speed: job.speed === 'balanced' ? 'BALANCED' : 'TURBO',
+      expansion_model: 'None',
+      num_images: quote.quantity,
+    };
+  }
+  return {
+    prompt: job.prompt,
+    image_size: size,
+    num_images: quote.quantity,
+    num_inference_steps: 4,
+    enable_safety_checker: true,
+  };
+}
+
+export function queueUrl(endpoint: string, requestId?: string): { submit: string; status: string; result: string } {
+  const base = `https://queue.fal.run/${endpoint}`;
+  const request = requestId ? `${base}/requests/${encodeURIComponent(requestId)}` : '';
+  return {
+    submit: base,
+    status: request ? `${request}/status` : '',
+    result: request,
+  };
+}
+
+export function readAsset(payload: unknown): { videoUrl?: string; images?: string[]; actualCost: number | null } {
+  const data = payload && typeof payload === 'object' ? payload as Record<string, unknown> : {};
+  const video = data.video && typeof data.video === 'object' ? data.video as Record<string, unknown> : null;
+  const videoUrl = typeof video?.url === 'string' ? video.url : typeof data.video_url === 'string' ? data.video_url : undefined;
+  const images = Array.isArray(data.images)
+    ? data.images.map((item) => (item && typeof item === 'object' ? (item as Record<string, unknown>).url : item)).filter((url): url is string => typeof url === 'string' && url.length > 0)
+    : undefined;
+  return { videoUrl, images, actualCost: numericCost(data) };
+}
+
+function numericCost(data: Record<string, unknown>): number | null {
+  if (typeof data.cost === 'number') return data.cost;
+  const billing = data.billing && typeof data.billing === 'object' ? data.billing as Record<string, unknown> : null;
+  if (typeof billing?.cost === 'number') return billing.cost;
+  return null;
+}
