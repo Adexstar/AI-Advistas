@@ -12,7 +12,7 @@ vi.mock('@/services/creative/CreativeService', async () => {
   return { ...actual, CreativeService: { ...actual.CreativeService, save } };
 });
 
-import { buildAd, reviewFilmImageCount, selectFilmPhotos } from './build';
+import { buildAd, downloadDataUrl, reviewFilmImageCount, selectFilmPhotos } from './build';
 
 const providers: ProviderMap = { known: false, text: false, image: false, video: false, raw: {} };
 
@@ -160,5 +160,90 @@ describe('build stays unfinished while a job is still rendering', () => {
     });
     expect(invokeGeneration.mock.calls[0][1]).toEqual({ requestId: 'pic-1' });
     expect(save.mock.calls.map((call) => call[1].status)).toEqual(['draft']);
+  });
+
+  it('does not finish a colour-block ad when the generation key is missing', async () => {
+    const missing = { known: true, text: false, image: false, video: false, raw: {} };
+    await expect(buildAd({
+      userId: 'user-1',
+      session: blankSession({ id: 'sess-1', formatId: 'story', prompt: 'shoes', length: 5 }),
+      plan: plan([scene('s1'), scene('s2')]),
+      brand: null,
+      providers: missing,
+      billingPlan: 'free',
+      onProgress: () => undefined,
+    })).rejects.toThrow(/not configured/i);
+    expect(invokeGeneration).not.toHaveBeenCalled();
+    expect(save.mock.calls.map((call) => call[1].status)).toEqual(['draft']);
+  });
+
+  it('does not finish a video when the provider says generation is not configured', async () => {
+    invokeGeneration.mockResolvedValue({
+      data: { error: 'Generation is not configured. Nothing was generated and no credits were used.' },
+      error: 'Generation is not configured. Nothing was generated and no credits were used.',
+      pending: false,
+    });
+    await expect(buildAd({
+      userId: 'user-1',
+      session: blankSession({ id: 'sess-1', formatId: 'story', prompt: 'shoes', length: 5 }),
+      plan: plan([scene('s1', 'https://cdn.example/a.jpg')]),
+      brand: null,
+      providers,
+      billingPlan: 'free',
+      onProgress: () => undefined,
+    })).rejects.toThrow(/not configured/i);
+    expect(invokeGeneration.mock.calls[0][0]).toBe('generate-ad-video');
+    expect(save.mock.calls.map((call) => call[1].status)).toEqual(['draft']);
+  });
+});
+
+describe('download', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('fetches a remote video and saves it, instead of opening the remote address', async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, blob: async () => new Blob(['video']) }));
+    vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:saved-video');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    const clicks: Array<{ href: string; download: string }> = [];
+    const realCreate = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
+      const element = realCreate(tag);
+      if (tag.toLowerCase() === 'a') {
+        element.click = () => {
+          const anchor = element as HTMLAnchorElement;
+          clicks.push({ href: anchor.href, download: anchor.download });
+        };
+      }
+      return element;
+    });
+
+    await downloadDataUrl('https://cdn.example/ad.mp4', 'shoe.mp4');
+
+    expect(fetchMock).toHaveBeenCalledWith('https://cdn.example/ad.mp4');
+    expect(clicks).toEqual([{ href: 'blob:saved-video', download: 'shoe.mp4' }]);
+    expect(clicks[0].href).not.toContain('cdn.example');
+  });
+
+  it('saves a data URL without fetching it', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const clicks: string[] = [];
+    const realCreate = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
+      const element = realCreate(tag);
+      if (tag.toLowerCase() === 'a') {
+        element.click = () => clicks.push((element as HTMLAnchorElement).download);
+      }
+      return element;
+    });
+
+    await downloadDataUrl('data:image/jpeg;base64,abc', 'ad.jpg');
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(clicks).toEqual(['ad.jpg']);
   });
 });

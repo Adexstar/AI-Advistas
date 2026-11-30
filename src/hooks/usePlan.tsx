@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '@/integrations/supabase/client';
+import { ALLOWANCES, planSlug, type PlanSlug } from '@/services/billing/lockedPlan';
 import { useAuth } from './useAuth';
 
 interface Subscription {
@@ -21,21 +22,22 @@ interface PlanLimits {
   template_downloads: number;
 }
 
-const PLAN_LIMITS: Record<string, PlanLimits> = {
+/** Monthly credit allowance. Campaign and export counts are not plan limits. */
+const PLAN_LIMITS: Record<PlanSlug, PlanLimits> = {
   free: {
-    ai_generations: 5,
-    active_campaigns: 3,
-    template_downloads: 2,
+    ai_generations: ALLOWANCES.free.month,
+    active_campaigns: -1,
+    template_downloads: -1,
+  },
+  starter: {
+    ai_generations: ALLOWANCES.starter.month,
+    active_campaigns: -1,
+    template_downloads: -1,
   },
   pro: {
-    ai_generations: 100,
-    active_campaigns: 50,
-    template_downloads: 50,
-  },
-  enterprise: {
-    ai_generations: -1, // unlimited
-    active_campaigns: -1, // unlimited
-    template_downloads: -1, // unlimited
+    ai_generations: ALLOWANCES.pro.month,
+    active_campaigns: -1,
+    template_downloads: -1,
   },
 };
 
@@ -115,19 +117,19 @@ export const usePlan = () => {
     }
   };
 
-  const getCurrentPlan = (): string => {
+  const getCurrentPlan = (): PlanSlug => {
     if (!subscription || subscription.status !== 'active') {
       return 'free';
     }
 
-    // Check if subscription is expired
     const now = new Date();
     const periodEnd = new Date(subscription.current_period_end);
     if (now > periodEnd) {
       return 'free';
     }
 
-    return subscription.plan;
+    // An active enterprise row keeps Pro access. It is not a plan for sale.
+    return planSlug(subscription.plan, true);
   };
 
   const getUsageForFeature = (feature: string): number => {
@@ -137,8 +139,7 @@ export const usePlan = () => {
 
   const canUse = (feature: keyof PlanLimits): boolean => {
     const currentPlan = getCurrentPlan();
-    const limits = PLAN_LIMITS[currentPlan];
-    const limit = limits[feature];
+    const limit = PLAN_LIMITS[currentPlan][feature];
 
     // Unlimited usage
     if (limit === -1) return true;
@@ -153,8 +154,7 @@ export const usePlan = () => {
   };
 
   const getLimitForFeature = (feature: keyof PlanLimits): number => {
-    const currentPlan = getCurrentPlan();
-    return PLAN_LIMITS[currentPlan][feature];
+    return PLAN_LIMITS[getCurrentPlan()][feature];
   };
 
   const getRemainingUsage = (feature: keyof PlanLimits): number => {

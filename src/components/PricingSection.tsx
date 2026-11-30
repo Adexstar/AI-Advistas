@@ -2,56 +2,17 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { motion } from "framer-motion";
 import { Check, Star } from "lucide-react";
+import { PLAN_CARDS } from "@/services/billing/planCards";
 
 const PricingSection = () => {
-  const plans = [
-    {
-      name: "Free",
-      price: "$0",
-      period: "month",
-      description: "Perfect for getting started",
-      popular: false,
-      features: [
-        "10 free starter credits",
-        "Basic ad creation tools",
-        "Single platform publishing",
-        "Standard analytics",
-        "Email support"
-      ]
-    },
-    {
-      name: "Standard",
-      price: "$22.99",
-      period: "month",
-      description: "Most popular choice for growing businesses",
-      popular: true,
-      features: [
-        "100 monthly credits included",
-        "Advanced AI ad creation",
-        "Multi-platform publishing",
-        "Detailed analytics & insights",
-        "Landing page builder",
-        "A/B testing",
-        "Priority support"
-      ]
-    },
-    {
-      name: "Premium",
-      price: "$15.99",
-      period: "month", 
-      description: "For agencies and enterprise clients",
-      popular: false,
-      features: [
-        "250 monthly credits included",
-        "Premium AI capabilities",
-        "All platform access",
-        "Advanced analytics & forecasting",
-        "White-label solutions",
-        "Custom integrations",
-        "Dedicated account manager"
-      ]
-    }
-  ];
+  const plans = PLAN_CARDS.map((plan) => ({
+    name: plan.name,
+    price: plan.priceLabel,
+    period: "month",
+    description: plan.description,
+    popular: plan.popular,
+    features: [`${plan.credits.toLocaleString()} monthly credits`, ...plan.features],
+  }));
 
   const containerVariants = {
     hidden: { opacity: 0 },
@@ -138,7 +99,7 @@ const PricingSection = () => {
                     variant={plan.popular ? "default" : "outline"}
                     size="lg"
                   >
-                    {plan.name === "Free" ? "Get Started Free" : "Start Free Trial"}
+                    {plan.name === "Free" ? "Get Started Free" : `Choose ${plan.name}`}
                   </Button>
                 </CardContent>
               </Card>
@@ -153,10 +114,7 @@ const PricingSection = () => {
           viewport={{ once: true }}
           transition={{ duration: 0.6, delay: 0.4 }}
         >
-          <p className="text-muted-foreground mb-4">All plans include 14-day free trial • Cancel anytime • No setup fees</p>
-          <p className="text-sm text-muted-foreground">
-            Need more credits? <span className="text-primary font-semibold">Additional credit packs available from $5</span>
-          </p>
+          <p className="text-muted-foreground mb-4">Ad copy does not use credits. A typical image is 1 credit. Video is charged per second.</p>
         </motion.div>
       </div>
     </section>

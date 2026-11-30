@@ -3,7 +3,7 @@
 // Anything that cannot run says what is missing instead of pretending.
 
 import { invokeGeneration } from '@/services/billing/invokeGeneration';
-import { chargeablePhotos, legalVideoChoice, planSlug, type Resolution, type Tier } from '@/services/billing/lockedPlan';
+import { MESSAGES, chargeablePhotos, legalVideoChoice, planSlug, type Resolution, type Tier } from '@/services/billing/lockedPlan';
 import { CreativeService, creativeDocument, withDesignMeta } from '@/services/creative/CreativeService';
 import { blankPlan, planToPrompt } from '@/components/visual-editor/studio/adVideoPlan';
 import { composeAd, type BrandContext } from './compose';
@@ -90,7 +90,9 @@ async function generateSceneImages(ctx: BuildContext, plan: StudioPlan, notes: s
   const missing = plan.scenes.filter((scene) => !scene.imageUrl);
   if (!missing.length) return { plan, pending: false };
   if (ctx.providers.known && !ctx.providers.image) {
-    notes.push(`Scene pictures need a configured generation key. Add a product photo or set the key. Scenes without a picture use a brand-colour block.`);
+    const videoStillPossible = formatById(plan.formatId).kind === 'video' && ctx.providers.video;
+    if (!videoStillPossible) throw new Error(MESSAGES.notConfigured);
+    notes.push('Scene pictures need a configured generation key. Add a product photo or set the key.');
     return { plan, pending: false };
   }
   const size = sizeFor(formatById(plan.formatId), plan.ratio);
@@ -143,6 +145,12 @@ async function generateSceneImages(ctx: BuildContext, plan: StudioPlan, notes: s
     }
     if (error || typeof data?.imageUrl !== 'string') {
       if (!firstError) firstError = error || (typeof data?.error === 'string' ? data.error : 'No picture was returned.');
+      if (/not configured/i.test(firstError)) {
+        const videoStillPossible = formatById(plan.formatId).kind === 'video' && (!ctx.providers.known || ctx.providers.video);
+        if (!videoStillPossible) throw new Error(firstError);
+        scenes.push(scene, ...plan.scenes.slice(scenes.length + 1));
+        break;
+      }
       scenes.push(scene);
       // A plan limit will not clear by retrying the other scenes.
       if (/limit reached|not enough credits/i.test(firstError)) {
@@ -160,8 +168,7 @@ async function generateSceneImages(ctx: BuildContext, plan: StudioPlan, notes: s
 async function renderFilm(ctx: BuildContext, plan: StudioPlan, notes: string[], jobs: RenderJob[]): Promise<{ videoUrl?: string; pending: boolean }> {
   if (formatById(plan.formatId).kind !== 'video') return { pending: false };
   if (ctx.providers.known && !ctx.providers.video) {
-    notes.push('Video generation is not configured. The scenes and text are on the timeline, ready for footage.');
-    return { pending: false };
+    throw new Error(MESSAGES.notConfigured);
   }
   const listed = ctx.session.files.filter((file) => file.kind === 'image' || file.kind === 'logo').map((file) => file.url);
   const photos = selectFilmPhotos(listed, plan.scenes.map((scene) => scene.imageUrl || ''));
@@ -235,6 +242,7 @@ async function renderFilm(ctx: BuildContext, plan: StudioPlan, notes: string[], 
     return { videoUrl: data.videoUrl, pending: false };
   } catch (error) {
     const message = error instanceof Error ? error.message : 'The video was not created.';
+    if (/not configured/i.test(message)) throw (error instanceof Error ? error : new Error(message));
     notes.push(`${message.replace(/[.\s]+$/, '')}. The scenes and text are on the timeline.`);
     return { pending: false };
   }
@@ -321,11 +329,29 @@ export async function renderForDownload(plan: StudioPlan, brand: BrandContext | 
   return composed.previews;
 }
 
-export function downloadDataUrl(dataUrl: string, filename: string) {
+function clickDownload(href: string, filename: string) {
   const link = document.createElement('a');
-  link.href = dataUrl;
+  link.href = href;
   link.download = filename;
+  link.rel = 'noopener';
   document.body.appendChild(link);
   link.click();
   link.remove();
+}
+
+/** Saves a picture or video. A remote file is fetched first so the browser does not open it. */
+export async function downloadDataUrl(dataUrl: string, filename: string) {
+  if (dataUrl.startsWith('data:') || dataUrl.startsWith('blob:')) {
+    clickDownload(dataUrl, filename);
+    return;
+  }
+  const response = await fetch(dataUrl);
+  if (!response.ok) throw new Error('The file could not be downloaded.');
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    clickDownload(objectUrl, filename);
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+  }
 }

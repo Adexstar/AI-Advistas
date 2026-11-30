@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/hooks/useAuth";
+import { PLAN_CARDS } from "@/services/billing/planCards";
 import Navigation from "@/components/Navigation";
 import { RouteLoadingScreen } from "@/components/ui/loading";
 import Footer from "@/components/Footer";
@@ -73,29 +74,13 @@ const proofPoints = [
   },
 ] as const;
 
-const plans = [
-  {
-    name: "Free",
-    price: "$0",
-    description: "For learning the workspace and launching a first campaign flow.",
-    features: ["3 active campaigns", "5 AI drafts per day", "2 template exports", "Basic email support"],
-    emphasis: false,
-  },
-  {
-    name: "Pro",
-    price: "$29",
-    description: "For operators running regular launches across the editor, library, and campaign surface.",
-    features: ["50 active campaigns", "100 AI drafts per day", "50 template exports", "Saved templates and recent history"],
-    emphasis: true,
-  },
-  {
-    name: "Enterprise",
-    price: "$99",
-    description: "For teams managing larger creative systems, approvals, and higher launch volume.",
-    features: ["Unlimited campaign operations", "Unlimited AI drafts", "Admin template workflows", "Provider keys on your Supabase project"],
-    emphasis: false,
-  },
-] as const;
+const plans = PLAN_CARDS.map((plan) => ({
+  name: plan.name,
+  price: plan.priceLabel,
+  description: plan.description,
+  features: plan.features,
+  emphasis: plan.popular,
+}));
 
 const Index = () => {
   const { user, loading } = useAuth();

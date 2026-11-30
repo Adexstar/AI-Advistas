@@ -372,10 +372,12 @@ const AdStudio: React.FC = () => {
     try {
       const slug = (base.plan.title || 'ad').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'ad';
       if (base.result.videoUrl) {
-        downloadDataUrl(base.result.videoUrl, `${slug}.mp4`);
+        await downloadDataUrl(base.result.videoUrl, `${slug}.mp4`);
       } else {
         const pictures = await renderForDownload(base.plan, brandRef.current);
-        pictures.forEach((picture, index) => downloadDataUrl(picture, `${slug}${pictures.length > 1 ? `-${index + 1}` : ''}.jpg`));
+        for (let index = 0; index < pictures.length; index += 1) {
+          await downloadDataUrl(pictures[index], `${slug}${pictures.length > 1 ? `-${index + 1}` : ''}.jpg`);
+        }
       }
     } catch (error) {
       toast({ title: 'Download failed', description: messageOf(error, 'Try again.'), variant: 'destructive' });
@@ -420,7 +422,7 @@ const AdStudio: React.FC = () => {
   let body: React.ReactNode;
   if (view === 'compose') {
     body = (
-      <div className="space-y-8">
+      <div className="space-y-4 sm:space-y-8">
         {heading}
         <PromptBox
           userId={userId}
@@ -515,7 +517,7 @@ const AdStudio: React.FC = () => {
   return (
     <div className="relative min-h-full overflow-x-clip" data-testid="ad-studio">
       <div className="ad-studio-glow pointer-events-none absolute inset-x-0 top-0 h-[420px]" aria-hidden />
-      <div className="relative mx-auto w-full max-w-3xl px-4 pb-24 pt-8 sm:px-6 sm:pt-14">
+      <div className="relative mx-auto w-full max-w-3xl px-4 pb-28 pt-4 sm:px-6 sm:pb-24 sm:pt-14">
         {view !== 'compose' && view !== 'review' && (
           <div className="mb-6 flex justify-start">
             <button type="button" onClick={startNew} className="text-[14px] text-white/60 hover:text-white">New ad</button>

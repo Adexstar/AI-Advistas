@@ -51,10 +51,8 @@ export default function AdminUsers() {
           <SelectContent>
             <SelectItem value="all">All plans</SelectItem>
             <SelectItem value="free">Free</SelectItem>
-            <SelectItem value="pro">Pro</SelectItem>
-            <SelectItem value="enterprise">Enterprise</SelectItem>
             <SelectItem value="starter">Starter</SelectItem>
-            <SelectItem value="agency">Agency</SelectItem>
+            <SelectItem value="pro">Pro</SelectItem>
           </SelectContent>
         </Select>
         <Select value={status} onValueChange={(v) => { setStatus(v); setPage(1); }}>
