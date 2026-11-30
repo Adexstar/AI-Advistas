@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, Check, ChevronDown, Images, Loader2, Lock, Plus, X } from 'lucide-react';
+import { Check, ChevronDown, Clock, Image as ImageIcon, Images, Loader2, Lock, Plus, RectangleHorizontal, Sparkles, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { usePlan } from '@/hooks/usePlan';
 import { toast } from '@/hooks/use-toast';
@@ -18,8 +19,8 @@ import {
 import { MESSAGES, planSlug, type Resolution, type Tier } from '@/services/billing/lockedPlan';
 import {
   IMAGE_COUNT, IMAGE_RATIOS, IMAGE_SCOPE, IMAGE_SIZE_DETAIL, RESOLUTION_DETAIL, VIDEO_RATIOS, VIDEO_SCOPE, VIDEO_SIZE_DETAIL,
-  canGenerate, choiceMode, creditsLine, imageRequest, lengthsFor, mediaHold, mediaResult, quoteCreateImage, quoteCreateVideo, quoteError,
-  resolutionAllowed, tierCaption, tierLockMessage, videoRequest, videoSummary,
+  canGenerate, choiceMode, imageRequest, lengthsFor, mediaHold, mediaResult, quoteCreateImage, quoteCreateVideo, quoteError,
+  resolutionAllowed, tierCaption, tierLockMessage, videoRequest,
   type ImageRatio, type MediaMode, type VideoRatio,
 } from '@/lib/adStudio/createMedia';
 
@@ -45,8 +46,31 @@ function messageOf(error: unknown, fallback: string) {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
+/**
+ * Credit months follow the ledger key `YYYY-MM` in UTC.
+ * That boundary is 00:00 UTC, which is 1:00 AM WAT. The label is the calendar
+ * date of that boundary, not a fixed day.
+ */
+export function creditResetLabel(now = new Date()): string {
+  const reset = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+  const label = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(reset);
+  return `Resets ${label}`;
+}
+
+/** True when this task's cost fits in the credits still left this month. */
+export function creditsFit(cost: number, used: number, allowance: number): boolean {
+  return cost <= Math.max(0, allowance - used);
+}
+
+export function creditsMeterText(input: { used: number | null; allowance: number | null; uses: number | null }): string {
+  const parts: string[] = [];
+  if (input.used != null && input.allowance != null) parts.push(`${input.used} of ${input.allowance} credits used`);
+  if (input.uses != null) parts.push(`This uses ${input.uses}`);
+  return parts.join(' · ');
+}
+
 export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
-  const { currentPlan } = usePlan();
+  const { currentPlan, creditBalance } = usePlan();
   const plan = planSlug(currentPlan, true);
   const providers = useProviders();
   const saved = useQuery({ queryKey: stylesKey(userId), enabled: !!userId, queryFn: () => StyleStore.list(userId) });
@@ -84,9 +108,20 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
   const quote = mode === 'image' ? imageQuote : videoQuote;
   const falReady = providers.data?.known ? providers.data.raw.fal === true : null;
   const prompt = mode === 'image' ? imagePrompt : videoPrompt;
-  const ready = canGenerate({ prompt, uploading, quoteOk: quote.ok, falReady, busy });
+  const spent = creditBalance?.spentMonth;
+  const allowance = creditBalance?.monthlyAllowance;
+  const meter = typeof spent === 'number' && Number.isFinite(spent) && typeof allowance === 'number' && Number.isFinite(allowance)
+    ? { used: spent, allowance, percent: allowance > 0 ? Math.min(100, (spent / allowance) * 100) : 0 }
+    : null;
+  const overBudget = quote.ok && meter !== null && !creditsFit(quote.credits, meter.used, meter.allowance);
+  const ready = canGenerate({ prompt, uploading, quoteOk: quote.ok, falReady, busy }) && !overBudget;
   const showing = result?.mode === mode && !busy ? result : null;
   const showResolution = tier !== 'best';
+  const meterText = creditsMeterText({
+    used: meter?.used ?? null,
+    allowance: meter?.allowance ?? null,
+    uses: quote.ok ? quote.credits : null,
+  });
 
   useEffect(() => {
     mounted.current = true;
@@ -227,26 +262,24 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
   const uploadOnly = uploading && !hold.videoUrl && hold.photos.imageCount === 0;
   const denied = quoteError(quote);
   const note = uploadOnly ? '' : denied || (falReady === false ? MESSAGES.notConfigured : '');
+  const tierName = tier.charAt(0).toUpperCase() + tier.slice(1);
 
   return (
-    <div data-testid="create-media-page" className="create-media-surface relative min-h-full px-3 pb-8 pt-3 sm:px-4">
-      <button
-        type="button"
-        onClick={onClose}
-        aria-label="Close"
-        className="absolute right-4 top-3 z-10 grid h-10 w-10 place-items-center rounded-full bg-white text-neutral-700 shadow-[0_4px_16px_-8px_rgba(20,20,40,0.45)]"
-      >
-        <X className="h-5 w-5" />
-      </button>
+    <div data-testid="create-media-page" className="create-media-surface relative flex min-h-full flex-1 flex-col px-4 pb-5 pt-3 sm:px-5">
+      <div className="mx-auto flex w-full max-w-[440px] flex-1 flex-col">
+        <div className="flex items-center justify-between">
+          <h1 className="text-[28px] font-semibold tracking-tight text-[#16161d]">Create</h1>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="grid h-10 w-10 place-items-center rounded-full border border-black/5 bg-white text-neutral-700 shadow-[0_4px_16px_-10px_rgba(20,20,40,0.45)]"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
 
-      <div className="mx-auto w-full max-w-[420px] pt-8">
-        <h1 className="text-center text-[34px] font-semibold leading-[1.12] tracking-tight text-[#16161d]">
-          Create an image
-          <br />
-          <span className="text-[#5b45f5]">or a video.</span>
-        </h1>
-
-        <div className="mt-6 grid grid-cols-2 rounded-full bg-white/70 p-1 shadow-[0_8px_24px_-18px_rgba(40,30,80,0.45)]" role="tablist" aria-label="Create">
+        <div className="mt-4 grid grid-cols-2 rounded-full bg-white/55 p-1 shadow-[0_8px_24px_-18px_rgba(40,30,80,0.45)]" role="tablist" aria-label="Create">
           {(['image', 'video'] as const).map((item) => (
             <button
               key={item}
@@ -274,58 +307,65 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
           />
         ) : (
           <>
-            <div className="mt-4 rounded-[28px] bg-white px-3 pb-3.5 pt-4 shadow-[0_18px_50px_-28px_rgba(60,40,120,0.55)] sm:px-4">
+            {mode === 'video' && (
+              <button
+                type="button"
+                aria-label="Quality"
+                onClick={() => setSheet('quality')}
+                className="mt-4 flex w-full items-center gap-3 rounded-[22px] bg-white px-3 py-3 text-left shadow-[0_12px_36px_-22px_rgba(50,40,90,0.55)]"
+              >
+                <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-[#6d4aff] text-white">
+                  <Sparkles className="h-5 w-5" aria-hidden />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[16px] font-semibold text-neutral-950">{tierName}</span>
+                  <span className="mt-0.5 block text-[13px] leading-snug text-neutral-500">{tierCaption(plan, tier, modeForLengths)}</span>
+                </span>
+                <ChevronDown className="h-5 w-5 shrink-0 text-neutral-400" aria-hidden />
+              </button>
+            )}
+
+            <div className={cn('rounded-[24px] bg-white px-4 py-4 shadow-[0_14px_40px_-24px_rgba(50,40,90,0.5)]', mode === 'video' ? 'mt-3' : 'mt-4')}>
               <textarea
                 value={prompt}
                 rows={3}
                 aria-label={mode === 'image' ? 'Describe an image' : 'Describe the video'}
                 placeholder={mode === 'image' ? 'Describe an image…' : 'Describe the video…'}
                 onChange={(event) => (mode === 'image' ? setImagePrompt(event.target.value) : setVideoPrompt(event.target.value))}
-                className="block min-h-[88px] w-full resize-none bg-transparent text-[16px] leading-relaxed text-neutral-900 outline-none placeholder:text-neutral-400"
+                className="block min-h-[84px] w-full resize-none bg-transparent text-[16px] leading-relaxed text-neutral-900 outline-none placeholder:text-neutral-400"
               />
-              <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                {mode === 'video' && (
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {mode === 'video' ? (
+                <>
                   <button
                     type="button"
                     aria-label="Add a photo or a video"
                     onClick={() => setSheet('add')}
-                    className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-neutral-200 text-neutral-700"
+                    className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white text-neutral-700 shadow-[0_6px_16px_-10px_rgba(30,20,60,0.5)]"
                   >
                     <Plus className="h-4 w-4" />
                   </button>
-                )}
-                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-                  {mode === 'image' ? (
-                    <>
-                      <Chip label={style ? style.name : 'Style'} ariaLabel="Style" highlighted={!!style} onClick={() => setSheet('style')} />
-                      <Chip label={String(count)} ariaLabel="Number of images" onClick={() => setSheet('count')} />
-                      <Chip label={imageRatio} ariaLabel="Size" onClick={() => setSheet('image-size')} />
-                    </>
-                  ) : (
-                    <>
-                      <Chip label={tier.charAt(0).toUpperCase() + tier.slice(1)} ariaLabel="Quality" highlighted chevron onClick={() => setSheet('quality')} />
-                      <Chip label={`${duration}s`} ariaLabel="Length" onClick={() => setSheet('length')} />
-                      {showResolution && <Chip label={resolution} ariaLabel="Resolution" onClick={() => setSheet('resolution')} />}
-                      <Chip label={videoRatio} ariaLabel="Video size" onClick={() => setSheet('video-size')} />
-                    </>
+                  <Chip label={`${duration}s`} ariaLabel="Length" icon={<Clock className="h-3.5 w-3.5" aria-hidden />} onClick={() => setSheet('length')} />
+                  {showResolution && (
+                    <Chip label={resolution} ariaLabel="Resolution" icon={<RectangleHorizontal className="h-3.5 w-3.5" aria-hidden />} onClick={() => setSheet('resolution')} />
                   )}
-                </div>
-                <button
-                  type="button"
-                  aria-label="Generate"
-                  aria-busy={busy}
-                  disabled={!ready}
-                  onClick={generate}
-                  className={cn(
-                    'ml-auto grid h-11 w-11 shrink-0 place-items-center rounded-full transition',
-                    ready ? 'bg-[#5c45f5] text-white shadow-[0_10px_22px_-10px_rgba(92,69,245,0.95)]' : 'bg-neutral-200 text-neutral-400',
-                  )}
-                >
-                  {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <ArrowRight className="h-5 w-5" />}
-                </button>
-              </div>
-              {mode === 'video' && (photos.length > 0 || clip) && (
-                <ul className="mt-3 flex gap-2" aria-label="References">
+                  <Chip label={videoRatio} ariaLabel="Video size" icon={<RatioIcon ratio={videoRatio} />} onClick={() => setSheet('video-size')} />
+                </>
+              ) : (
+                <>
+                  <Chip label={style ? style.name : 'Style'} ariaLabel="Style" icon={<Sparkles className="h-3.5 w-3.5" aria-hidden />} highlighted={!!style} onClick={() => setSheet('style')} />
+                  <Chip label={String(count)} ariaLabel="Number of images" icon={<ImageIcon className="h-3.5 w-3.5" aria-hidden />} onClick={() => setSheet('count')} />
+                  <Chip label={imageRatio} ariaLabel="Size" icon={<RatioIcon ratio={imageRatio} />} onClick={() => setSheet('image-size')} />
+                </>
+              )}
+            </div>
+
+            {mode === 'video' && (
+              <section className="mt-5" aria-label="References">
+                <h2 className="text-[15px] font-semibold text-[#1c1c22]">References</h2>
+                <ul className="mt-3 flex flex-wrap gap-3">
                   {photos.map((file) => <Thumb key={file.id} file={file} onRemove={() => setFiles((current) => current.filter((item) => item.id !== file.id))} />)}
                   {clip && <Thumb file={clip} onRemove={() => setFiles((current) => current.filter((item) => item.id !== clip.id))} />}
                   {photos.length < 4 && (
@@ -334,27 +374,67 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
                         type="button"
                         aria-label="Add another reference"
                         onClick={() => setSheet('add')}
-                        className="grid h-14 w-14 place-items-center rounded-2xl border border-dashed border-neutral-300 text-neutral-400"
+                        className="grid h-[72px] w-[72px] place-items-center rounded-2xl border border-dashed border-neutral-300 bg-white/40 text-neutral-400"
                       >
                         <Plus className="h-5 w-5" />
                       </button>
                     </li>
                   )}
                 </ul>
-              )}
-            </div>
+              </section>
+            )}
 
-            <div className="mt-4 px-1">
-              {note ? (
-                <p data-testid="media-note" className="text-[15px] leading-snug text-neutral-800">{note}</p>
-              ) : quote.ok && !uploadOnly ? (
-                <>
-                  <p data-testid="media-credits" className="text-[16px] font-semibold text-neutral-950">{creditsLine(quote.credits)}</p>
-                  {mode === 'video' && videoQuote.ok && (
-                    <p data-testid="media-summary" className="mt-0.5 text-[13px] text-neutral-500">{videoSummary(tier, duration, resolution, hold)}</p>
-                  )}
-                </>
-              ) : null}
+            <div className="mt-auto pt-8">
+              <button
+                type="button"
+                aria-label="Generate"
+                aria-busy={busy}
+                disabled={!ready}
+                onClick={generate}
+                className={cn(
+                  'flex h-14 w-full items-center justify-center gap-2 rounded-full text-[17px] font-semibold transition',
+                  ready
+                    ? 'bg-gradient-to-r from-[#7c5cff] to-[#6246f5] text-white shadow-[0_14px_30px_-12px_rgba(98,70,245,0.9)]'
+                    : 'bg-[#e7e7ec] text-[#b0b0b8]',
+                )}
+              >
+                {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Sparkles className="h-5 w-5" aria-hidden />}
+                Generate
+              </button>
+
+              {meter && (
+                <div
+                  className="mt-4 h-[3px] overflow-hidden rounded-full bg-[#e4e4ea]"
+                  role="meter"
+                  aria-label="Credits used"
+                  aria-valuemin={0}
+                  aria-valuemax={meter.allowance}
+                  aria-valuenow={Math.min(meter.used, meter.allowance)}
+                  data-testid="credit-meter"
+                  data-state={overBudget ? 'blocked' : 'available'}
+                >
+                  <div
+                    className={cn('h-full rounded-full', overBudget ? 'bg-[#ff3b5c]' : 'bg-[#6d4aff]')}
+                    style={{ width: overBudget ? '100%' : meter.used > 0 ? `max(${meter.percent}%, 4px)` : '0%' }}
+                  />
+                </div>
+              )}
+
+              <div className={cn('flex items-start justify-between gap-3 text-[12px] leading-snug text-neutral-500', meter ? 'mt-2' : 'mt-3')}>
+                <p data-testid="media-credits">{meterText}</p>
+                <p className="shrink-0 text-right">{creditResetLabel()}</p>
+              </div>
+
+              {note && <p data-testid="media-note" className="mt-3 text-[15px] leading-snug text-neutral-800">{note}</p>}
+              {overBudget && (
+                <div data-testid="credit-shortfall" className="mt-3 rounded-[22px] bg-white px-4 py-4 text-center shadow-[0_12px_32px_-22px_rgba(40,30,80,0.5)]">
+                  <p className="text-[15px] leading-snug text-neutral-800">This task needs more credits than you have left.</p>
+                  <Link to="/billing" className="mt-2 inline-flex items-center justify-center gap-1.5 text-[16px] font-semibold text-[#5c45f5]">
+                    <Sparkles className="h-4 w-4" aria-hidden />
+                    Get more
+                  </Link>
+                </div>
+              )}
               {phase && <p className="mt-2 text-[14px] text-neutral-600" role="status">{phase}</p>}
               {error && <p className="mt-2 text-[14px] text-red-700" role="alert">{error}</p>}
             </div>
@@ -426,7 +506,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
               detail={locked ?? tierCaption(plan, item, modeForLengths)}
               selected={tier === item}
               disabled={!!locked}
-              icon={<span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-[#6d4aff] text-white">{locked ? <Lock className="h-4 w-4" /> : null}</span>}
+              icon={<span className={cn('grid h-11 w-11 shrink-0 place-items-center rounded-2xl text-white', locked ? 'bg-[#ddd4fb] text-[#6d5bd6]' : item === 'better' ? 'bg-[#5b45e0]' : 'bg-[#6d4aff]')}>{locked ? <Lock className="h-4 w-4" /> : null}</span>}
               onClick={() => { setTier(item); setSheet(null); }}
             />
           );
@@ -476,26 +556,26 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
   );
 };
 
-function Chip({ label, ariaLabel, onClick, highlighted = false, chevron = false }: { label: string; ariaLabel: string; onClick: () => void; highlighted?: boolean; chevron?: boolean }) {
+function Chip({ label, ariaLabel, onClick, icon, highlighted = false }: { label: string; ariaLabel: string; onClick: () => void; icon?: React.ReactNode; highlighted?: boolean }) {
   return (
     <button
       type="button"
       aria-label={ariaLabel}
       onClick={onClick}
       className={cn(
-        'inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-[13px] font-medium',
-        highlighted ? 'bg-[#efeaff] text-[#5c3ee0]' : 'bg-[#f3f3f6] text-neutral-800',
+        'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium shadow-[0_6px_16px_-12px_rgba(30,20,60,0.55)]',
+        highlighted ? 'bg-[#efeaff] text-[#5c3ee0]' : 'bg-white text-neutral-800',
       )}
     >
-      <span className="max-w-[88px] truncate">{label}</span>
-      {chevron && <ChevronDown className="h-3.5 w-3.5" />}
+      {icon}
+      <span className="max-w-[120px] truncate">{label}</span>
     </button>
   );
 }
 
 function Thumb({ file, onRemove }: { file: LocalFile; onRemove: () => void }) {
   return (
-    <li className="relative h-14 w-14 shrink-0 overflow-hidden rounded-2xl bg-neutral-100">
+    <li className="relative h-[72px] w-[72px] shrink-0 overflow-hidden rounded-2xl bg-[#f3ecdf]">
       {file.kind === 'video' ? (
         <video src={file.url} muted className="h-full w-full object-cover" aria-label={file.name} />
       ) : (
@@ -506,7 +586,7 @@ function Thumb({ file, onRemove }: { file: LocalFile; onRemove: () => void }) {
           <Loader2 className="h-4 w-4 animate-spin text-neutral-700" />
         </span>
       )}
-      <button type="button" aria-label={`Remove ${file.name}`} onClick={onRemove} className="absolute right-0.5 top-0.5 grid h-5 w-5 place-items-center rounded-full bg-black/70 text-white">
+      <button type="button" aria-label={`Remove ${file.name}`} onClick={onRemove} className="absolute left-1 top-1 grid h-5 w-5 place-items-center rounded-full bg-black/70 text-white">
         <X className="h-3 w-3" />
       </button>
     </li>
@@ -607,7 +687,7 @@ function OptionRow({ title, detail, selected, disabled, icon, onClick }: {
       className={cn(
         'flex w-full items-center gap-3 rounded-2xl px-2 py-3 text-left',
         selected && 'bg-[#f4efff]',
-        disabled && 'opacity-50',
+        disabled && 'opacity-70',
       )}
     >
       {icon}
@@ -619,6 +699,14 @@ function OptionRow({ title, detail, selected, disabled, icon, onClick }: {
       {disabled && !selected && <Lock className="h-4 w-4 shrink-0 text-neutral-400" />}
     </button>
   );
+}
+
+function RatioIcon({ ratio }: { ratio: string }) {
+  const [w, h] = ratio.split(':').map(Number);
+  const box = 14;
+  const width = w >= h ? box : Math.max(8, Math.round((box * w) / h));
+  const height = h >= w ? box : Math.max(8, Math.round((box * h) / w));
+  return <span className="inline-block rounded-[3px] border border-current" style={{ width, height }} aria-hidden />;
 }
 
 function RatioMark({ ratio }: { ratio: string }) {

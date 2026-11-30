@@ -5,13 +5,16 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { MESSAGES } from '@/services/billing/lockedPlan';
 
-const planState = vi.hoisted(() => ({ current: 'pro' }));
+const planState = vi.hoisted(() => ({
+  current: 'pro',
+  balance: null as null | { spentMonth: number; monthlyAllowance: number; dailyCap: number; plan: string },
+}));
 const invokeGeneration = vi.hoisted(() => vi.fn());
 const generationDone = vi.hoisted(() => vi.fn());
 const remembered = vi.hoisted(() => ({ id: '' }));
 
 vi.mock('@/hooks/usePlan', () => ({
-  usePlan: () => ({ currentPlan: planState.current, loading: false }),
+  usePlan: () => ({ currentPlan: planState.current, loading: false, creditBalance: planState.balance, subscription: null }),
 }));
 
 vi.mock('@/lib/adStudio/providers', () => ({
@@ -54,14 +57,16 @@ vi.mock('@/lib/adStudio/styleStore', () => ({
   StyleStore: { list: async () => [] },
 }));
 
-import { CreateMediaPage } from './CreateMediaPage';
+import { CreateMediaPage, creditResetLabel, creditsFit, creditsMeterText } from './CreateMediaPage';
 import AdStudio from '@/pages/AdStudio';
 
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <CreateMediaPage userId="user-1" onClose={vi.fn()} />
+      <MemoryRouter>
+        <CreateMediaPage userId="user-1" onClose={vi.fn()} />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -69,6 +74,7 @@ function renderPage() {
 describe('Create image or video page', () => {
   beforeEach(() => {
     planState.current = 'pro';
+    planState.balance = { spentMonth: 12, monthlyAllowance: 2000, dailyCap: 400, plan: 'pro' };
     remembered.id = '';
     invokeGeneration.mockReset();
     generationDone.mockReset();
@@ -77,18 +83,34 @@ describe('Create image or video page', () => {
 
   it('matches the approved page and does not invent the removed controls', async () => {
     renderPage();
-    expect(screen.getByRole('heading', { name: /Create an image/ })).toHaveTextContent('or a video.');
+    expect(screen.getByRole('heading', { name: 'Create' })).toBeInTheDocument();
+    expect(screen.queryByText(/or a video/i)).not.toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Image' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tab', { name: 'Video' })).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: /Audio|Playground|Full ad/i })).not.toBeInTheDocument();
-    expect(screen.queryByText(/Playground|Full ad|Start from a recipe|FLUX|Kling|MiniMax|fal-ai/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Playground|Full ad|Start from a recipe|FLUX|Kling|MiniMax|fal-ai|Wan|Veo|Runway|Gemini/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Quality' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add a photo or a video' })).not.toBeInTheDocument();
-    expect(screen.getByTestId('media-credits')).toHaveTextContent('This uses 1 credit.');
+    expect(screen.queryByRole('heading', { name: 'References' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /sound|speaker|audio/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Describe an image' })).toHaveAttribute('placeholder', 'Describe an image…');
+    expect(screen.getByRole('button', { name: 'Style' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Number of images' })).toHaveTextContent('1');
+    expect(screen.getByRole('button', { name: 'Size' })).toHaveTextContent('4:5');
+    expect(screen.getByRole('button', { name: 'Generate' })).toBeDisabled();
+    expect(screen.getByTestId('media-credits')).toHaveTextContent('12 of 2000 credits used · This uses 1');
+    expect(screen.getByTestId('credit-meter')).toHaveAttribute('data-state', 'available');
+    expect(screen.getByText(creditResetLabel())).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Size' }));
+    expect(screen.getByRole('button', { name: /16:9/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^1:1/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /9:16/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close Size' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Number of images' }));
     fireEvent.click(screen.getByRole('button', { name: '4 images' }));
-    expect(screen.getByTestId('media-credits')).toHaveTextContent('This uses 4 credits.');
+    expect(screen.getByTestId('media-credits')).toHaveTextContent('12 of 2000 credits used · This uses 4');
 
     fireEvent.click(screen.getByRole('button', { name: 'Style' }));
     expect(screen.getByRole('button', { name: 'UGC' })).toBeInTheDocument();
@@ -96,6 +118,7 @@ describe('Create image or video page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'UGC' }));
 
     fireEvent.change(screen.getByRole('textbox', { name: 'Describe an image' }), { target: { value: 'A glass bottle' } });
+    expect(screen.getByRole('button', { name: 'Generate' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
     expect(invokeGeneration).toHaveBeenCalledWith('generate-ad-image', expect.objectContaining({
       count: 4,
@@ -117,7 +140,17 @@ describe('Create image or video page', () => {
   it('blocks a video that has no photo and no video', () => {
     renderPage();
     fireEvent.click(screen.getByRole('tab', { name: 'Video' }));
+    expect(screen.getByRole('heading', { name: 'References' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add another reference' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Quality' })).toHaveTextContent('Good');
+    expect(screen.getByRole('button', { name: 'Quality' })).toHaveTextContent('Fast and capable. 480p or 720p.');
+    expect(screen.getByRole('button', { name: 'Length' })).toHaveTextContent('5s');
+    expect(screen.getByRole('button', { name: 'Resolution' })).toHaveTextContent('480p');
+    expect(screen.getByRole('button', { name: 'Video size' })).toHaveTextContent('9:16');
+    expect(screen.getByRole('textbox', { name: 'Describe the video' })).toHaveAttribute('placeholder', 'Describe the video…');
     expect(screen.getByTestId('media-note')).toHaveTextContent(MESSAGES.noMedia);
+    expect(screen.getByTestId('media-credits')).not.toHaveTextContent(/This uses/);
+    expect(screen.queryByTestId('credit-shortfall')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Generate' })).toBeDisabled();
     fireEvent.change(screen.getByRole('textbox', { name: 'Describe the video' }), { target: { value: 'A slow pan' } });
     expect(screen.getByRole('button', { name: 'Generate' })).toBeDisabled();
@@ -133,8 +166,13 @@ describe('Create image or video page', () => {
     const input = document.querySelector('[data-testid="media-photo"]') as HTMLInputElement;
     const file = new File(['photo'], 'bottle.jpg', { type: 'image/jpeg' });
     fireEvent.change(input, { target: { files: [file] } });
-    expect(await screen.findByTestId('media-credits')).toHaveTextContent('This uses 30 credits.');
-    expect(screen.getByTestId('media-summary')).toHaveTextContent('Good · 5s · 720p · one photo');
+    expect(await screen.findByText('12 of 2000 credits used · This uses 30')).toBeInTheDocument();
+    expect(await screen.findByRole('img', { name: 'bottle.jpg' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Video size' }));
+    expect(screen.getByRole('button', { name: /^1:1/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /16:9/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /4:5/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close Size' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Describe the video' }), { target: { value: 'Bottle on a table' } });
     fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
     expect(invokeGeneration).toHaveBeenCalledWith('generate-ad-video', expect.objectContaining({
@@ -174,6 +212,44 @@ describe('Create image or video page', () => {
     expect(screen.queryByRole('button', { name: 'Resolution' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Length' })).toHaveTextContent('12s');
   });
+
+  it('turns Generate off and offers billing when the task costs more than the credits left', async () => {
+    planState.current = 'starter';
+    planState.balance = { spentMonth: 490, monthlyAllowance: 500, dailyCap: 100, plan: 'starter' };
+    renderPage();
+    fireEvent.click(screen.getByRole('tab', { name: 'Video' }));
+    const input = document.querySelector('[data-testid="media-photo"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(['photo'], 'bottle.jpg', { type: 'image/jpeg' })] } });
+    expect(await screen.findByText('490 of 500 credits used · This uses 20')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Describe the video' }), { target: { value: 'A slow push in' } });
+    expect(screen.getByRole('button', { name: 'Generate' })).toBeDisabled();
+    expect(screen.getByTestId('credit-meter')).toHaveAttribute('data-state', 'blocked');
+    expect(screen.getByTestId('credit-shortfall')).toHaveTextContent('This task needs more credits than you have left.');
+    expect(screen.getByRole('link', { name: 'Get more' })).toHaveAttribute('href', '/billing');
+    expect(invokeGeneration).not.toHaveBeenCalled();
+  });
+
+  it('does not invent a used count when the ledger balance has not loaded', () => {
+    planState.balance = null;
+    renderPage();
+    expect(screen.getByTestId('media-credits')).toHaveTextContent('This uses 1');
+    expect(screen.getByTestId('media-credits')).not.toHaveTextContent(/of \d+ credits used/);
+    expect(screen.queryByTestId('credit-meter')).not.toBeInTheDocument();
+    expect(screen.getByText(creditResetLabel())).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Describe an image' }), { target: { value: 'A glass bottle' } });
+    expect(screen.getByRole('button', { name: 'Generate' })).toBeEnabled();
+  });
+
+  it('formats the credit reset from the next UTC month', () => {
+    expect(creditResetLabel(new Date('2026-11-30T23:30:00Z'))).toBe('Resets 1 Dec');
+    expect(creditResetLabel(new Date('2026-12-01T00:00:00Z'))).toBe('Resets 1 Jan');
+    expect(creditsFit(20, 490, 500)).toBe(false);
+    expect(creditsFit(20, 480, 500)).toBe(true);
+    expect(creditsFit(1, 12, 2000)).toBe(true);
+    expect(creditsMeterText({ used: 12, allowance: 500, uses: 1 })).toBe('12 of 500 credits used · This uses 1');
+    expect(creditsMeterText({ used: null, allowance: null, uses: 1 })).toBe('This uses 1');
+    expect(creditsMeterText({ used: 12, allowance: 2000, uses: null })).toBe('12 of 2000 credits used');
+  });
 });
 
 describe('Ad Studio composer', () => {
@@ -193,7 +269,7 @@ describe('Ad Studio composer', () => {
     expect(button.compareDocumentPosition(screen.getByText('A vertical video built from scenes on the timeline.')) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(0);
     fireEvent.click(button);
     const page = screen.getByTestId('create-media-page');
-    expect(within(page).getByRole('heading', { name: /Create an image/ })).toBeInTheDocument();
+    expect(within(page).getByRole('heading', { name: 'Create' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: /What ad are we making today/ })).not.toBeInTheDocument();
     fireEvent.click(within(page).getByRole('button', { name: 'Close' }));
     expect(screen.getByRole('heading', { name: /What ad are we making today/ })).toBeInTheDocument();
