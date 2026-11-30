@@ -14,7 +14,7 @@ serve(async (req) => {
 
     const { plan, email, name, returnOrigin } = await req.json()
     const planDetails = PLAN_PRICES[plan as PaidPlan]
-    if (!planDetails) return json({ error: "Choose Pro or Enterprise." }, 400)
+    if (!planDetails) return json({ error: "Choose Starter or Pro." }, 400)
     if (typeof email !== "string" || !email.includes("@")) return json({ error: "A customer email is required for checkout." }, 400)
 
     const secret = Deno.env.get("FLUTTERWAVE_SECRET_KEY")

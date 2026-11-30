@@ -39,12 +39,12 @@ export default function AdminSettings() {
             <Select value={form.default_plan} onValueChange={(v) => set({ default_plan: v })}>
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
-                {[form.default_plan, 'free', 'pro', 'enterprise'].filter((plan, index, list) => plan && list.indexOf(plan) === index).map((plan) => (
+                {[form.default_plan, 'free', 'starter', 'pro'].filter((plan, index, list) => plan && list.indexOf(plan) === index).map((plan) => (
                   <SelectItem key={plan} value={plan} className="capitalize">{plan}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
-            <p className="text-xs text-muted-foreground">Billing offers Free, Pro, and Enterprise. A stored starter or agency value stays selectable until you change it.</p>
+            <p className="text-xs text-muted-foreground">Billing sells Free, Starter, and Pro. A stored value outside those three stays in this list until you change it.</p>
           </div>
           <div className="flex items-center justify-between">
             <Label htmlFor="signups">Signups open</Label>
@@ -112,7 +112,7 @@ export default function AdminSettings() {
       <Card>
         <CardHeader className="pb-3"><CardTitle className="text-base">Pricing (read-only)</CardTitle></CardHeader>
         <CardContent className="space-y-2 text-sm text-muted-foreground">
-          <p>Free $0 · Pro $29 · Enterprise $99</p>
+          <p>Free $0 · Starter $19 · Pro $49</p>
           <p>These are the prices on Billing. Saving settings does not change them.</p>
         </CardContent>
       </Card>

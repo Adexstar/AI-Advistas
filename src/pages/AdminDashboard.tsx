@@ -207,7 +207,7 @@ export default function AdminDashboard() {
               );
             })}
             <p className="pt-2 text-sm font-semibold">Recorded plan value: ${Number(stats?.mrr ?? 0).toLocaleString()}/mo</p>
-            <p className="text-xs text-muted-foreground">Active subscriptions are priced here as starter $19, pro $49, and agency $99. Billing charges Free $0, Pro $29, and Enterprise $99.</p>
+            <p className="text-xs text-muted-foreground">Billing sells Free $0, Starter $19, and Pro $49. This total still prices an active starter at $19 and pro at $49. A stored agency row is still counted at $99 by the existing stats function. Any other stored plan name, including enterprise, counts as $0 here.</p>
           </CardContent>
         </Card>
       </div>

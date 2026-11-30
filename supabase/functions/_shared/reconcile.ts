@@ -1,6 +1,6 @@
 export const PLAN_PRICES = {
-  pro: { amount: 29, currency: "USD", interval: "monthly" },
-  enterprise: { amount: 99, currency: "USD", interval: "monthly" },
+  starter: { amount: 19, currency: "USD", interval: "monthly" },
+  pro: { amount: 49, currency: "USD", interval: "monthly" },
 } as const;
 
 export type PaidPlan = keyof typeof PLAN_PRICES;
@@ -22,7 +22,7 @@ export type VerifiedCharge = {
 export type ReconcileResult = { ok: true } | { ok: false; reason: string };
 
 export function reconcileCharge(expected: ExpectedCharge, verified: VerifiedCharge): ReconcileResult {
-  if (expected.plan !== "pro" && expected.plan !== "enterprise") {
+  if (expected.plan !== "starter" && expected.plan !== "pro") {
     return { ok: false, reason: "Unknown plan" };
   }
   if (verified.status !== "successful") return { ok: false, reason: "Payment was not successful" };

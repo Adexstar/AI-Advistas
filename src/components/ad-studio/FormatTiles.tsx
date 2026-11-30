@@ -76,7 +76,7 @@ export const FormatTiles: React.FC<{ value: FormatChoice; onChange: (value: Form
       <div className="mt-3 flex flex-wrap items-center gap-2" data-testid="format-options">
         <p className="mr-1 text-[12px] text-white/45">{selected.description}</p>
         {selected.sizes.length > 1 && (
-          <div role="group" aria-label="Size" className="flex gap-2">
+          <div role="group" aria-label="Size" className="flex max-w-full flex-wrap gap-2">
             {selected.sizes.map((item) => (
               <button key={item.ratio} type="button" aria-pressed={item.ratio === size.ratio} onClick={() => onChange({ ...value, ratio: item.ratio })} className={chip(item.ratio === size.ratio)}>
                 {item.ratio}
@@ -85,7 +85,7 @@ export const FormatTiles: React.FC<{ value: FormatChoice; onChange: (value: Form
           </div>
         )}
         {selected.kind === 'video' && (
-          <div role="group" aria-label="Length" className="flex gap-2">
+          <div role="group" aria-label="Length" className="flex max-w-full flex-wrap gap-2">
             {VIDEO_LENGTHS.map((seconds) => (
               <button key={seconds} type="button" aria-pressed={value.length === seconds} onClick={() => onChange({ ...value, length: seconds })} className={chip(value.length === seconds)}>
                 {seconds}s

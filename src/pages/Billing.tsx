@@ -11,10 +11,12 @@ import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { readCheckoutError } from "@/services/billing/checkoutError";
+import { ALLOWANCES } from "@/services/billing/lockedPlan";
+import { PLAN_CARDS } from "@/services/billing/planCards";
 
 const Billing = () => {
   const { user } = useAuth();
-  const { currentPlan, loading, creditBalance, getUsageForFeature, getLimitForFeature, refresh } = usePlan();
+  const { currentPlan, loading, creditBalance, refresh } = usePlan();
   const [searchParams] = useSearchParams();
   const [upgrading, setUpgrading] = useState<string | null>(null);
   const [paymentsUnavailable, setPaymentsUnavailable] = useState(false);
@@ -26,59 +28,16 @@ const Billing = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [returnedFromCheckout]);
   
-  const subscriptionPlans = [
-    {
-      name: "Free",
-      price: 0,
-      credits: 50,
-      description: "For learning the workspace and launching a first campaign flow.",
-      features: [
-        "3 active campaigns",
-        "5 AI drafts per day",
-        "2 template exports",
-        "Basic email support"
-      ],
-      planKey: "free",
-      current: currentPlan === "free",
-      popular: false
-    },
-    {
-      name: "Pro",
-      price: 29,
-      credits: 500,
-      description: "For operators running regular launches across the editor, library, and campaign surface.",
-      features: [
-        "50 active campaigns",
-        "100 AI drafts per day",
-        "50 template exports",
-        "Saved templates and recent history",
-        "Campaign analytics",
-        "Email support"
-      ],
-      planKey: "pro",
-      current: currentPlan === "pro",
-      popular: true
-    },
-    {
-      name: "Enterprise",
-      price: 99,
-      credits: 2000,
-      description: "For teams managing larger creative systems, approvals, and higher launch volume.",
-      features: [
-        "Unlimited campaign operations",
-        "Unlimited AI drafts",
-        "Unlimited template exports",
-        "Admin template workflows",
-        "Provider keys on your Supabase project"
-      ],
-      planKey: "enterprise",
-      current: currentPlan === "enterprise",
-      popular: false
-    }
-  ];
+  const subscriptionPlans = PLAN_CARDS.map((plan) => ({
+    ...plan,
+    current: plan.planKey === currentPlan,
+  }));
+  const allowance = creditBalance?.monthlyAllowance ?? ALLOWANCES[currentPlan].month;
+  const spent = creditBalance?.spentMonth ?? 0;
+  const dailyCap = creditBalance?.dailyCap ?? ALLOWANCES[currentPlan].day;
 
   const handleUpgrade = async (planKey: string) => {
-    if (!user || planKey === currentPlan) return;
+    if (!user || planKey === currentPlan || planKey === "free") return;
 
     setUpgrading(planKey);
     
@@ -152,46 +111,31 @@ const Billing = () => {
             Current Plan: {subscriptionPlans.find(p => p.current)?.name || 'Free'}
           </CardTitle>
           <CardDescription>
-            Track the workspace limits that shape AI drafting, active campaigns, and template usage.
+            Monthly credits and the daily cap for this plan. Ad copy does not use credits.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-6 p-5 pt-0 sm:p-6 sm:pt-0">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div className="space-y-2">
               <div className="flex justify-between text-sm">
-                <span>AI Generations</span>
+                <span>Monthly credits</span>
                 <span>
-                  {creditBalance ? creditBalance.spentMonth : getUsageForFeature('ai_generations')} / {creditBalance ? creditBalance.monthlyAllowance : getLimitForFeature('ai_generations') === -1 ? '∞' : getLimitForFeature('ai_generations')}
+                  {spent.toLocaleString()} / {allowance.toLocaleString()}
                 </span>
               </div>
-              <Progress 
-                value={creditBalance ? (creditBalance.spentMonth / Math.max(1, creditBalance.monthlyAllowance)) * 100 : getLimitForFeature('ai_generations') === -1 ? 0 : (getUsageForFeature('ai_generations') / getLimitForFeature('ai_generations')) * 100} 
-                className="h-2" 
+              <Progress
+                value={(spent / Math.max(1, allowance)) * 100}
+                className="h-2"
               />
             </div>
             <div className="space-y-2">
               <div className="flex justify-between text-sm">
-                <span>Active Campaigns</span>
-                <span>
-                  {getUsageForFeature('active_campaigns')} / {getLimitForFeature('active_campaigns') === -1 ? '∞' : getLimitForFeature('active_campaigns')}
-                </span>
+                <span>Daily cap</span>
+                <span>{dailyCap.toLocaleString()} credits</span>
               </div>
-              <Progress 
-                value={getLimitForFeature('active_campaigns') === -1 ? 0 : (getUsageForFeature('active_campaigns') / getLimitForFeature('active_campaigns')) * 100} 
-                className="h-2" 
-              />
-            </div>
-            <div className="space-y-2">
-              <div className="flex justify-between text-sm">
-                <span>Template Downloads</span>
-                <span>
-                  {getUsageForFeature('template_downloads')} / {getLimitForFeature('template_downloads') === -1 ? '∞' : getLimitForFeature('template_downloads')}
-                </span>
-              </div>
-              <Progress 
-                value={getLimitForFeature('template_downloads') === -1 ? 0 : (getUsageForFeature('template_downloads') / getLimitForFeature('template_downloads')) * 100} 
-                className="h-2" 
-              />
+              <p className="text-sm leading-6 text-muted-foreground">
+                The cap is in credits. A typical image is 1 credit. Video is charged per second.
+              </p>
             </div>
           </div>
         </CardContent>
@@ -231,7 +175,7 @@ const Billing = () => {
                       {plan.description}
                     </p>
                     <p className="text-sm text-muted-foreground">
-                      {plan.credits} monthly credits included
+                      {plan.credits.toLocaleString()} monthly credits included
                     </p>
                   </div>
                 </CardHeader>
@@ -247,7 +191,7 @@ const Billing = () => {
                   <Button 
                     className="w-full" 
                     variant={plan.current ? "secondary" : "default"}
-                    disabled={plan.current || upgrading === plan.planKey}
+                    disabled={plan.current || plan.planKey === "free" || upgrading === plan.planKey}
                     onClick={() => handleUpgrade(plan.planKey)}
                   >
                     {upgrading === plan.planKey ? (
@@ -257,6 +201,8 @@ const Billing = () => {
                       </>
                     ) : plan.current ? (
                       "Current Plan"
+                    ) : plan.planKey === "free" ? (
+                      "Included"
                     ) : (
                       `Move to ${plan.name}`
                     )}
@@ -290,7 +236,7 @@ const Billing = () => {
             <span className="text-sm">{currentPlan !== 'free' ? 'TBD after upgrade' : 'N/A'}</span>
           </div>
           <div className="rounded-2xl border border-border/70 bg-secondary/30 p-4 text-sm leading-6 text-muted-foreground">
-            Need a higher-volume setup or a custom rollout? Upgrade here first, then use Settings to connect platforms and align your workspace for launch.
+            Credits reset monthly. Ad copy does not use credits. A typical image is 1 credit, and video is charged per second.
           </div>
         </CardContent>
       </Card>
