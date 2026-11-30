@@ -803,6 +803,26 @@ p  { line-height: 1.6; }
       radial-gradient(32% 38% at 80% 30%, rgba(192, 132, 252, 0.11) 0%, rgba(192, 132, 252, 0) 70%);
   }
 
+  /* The create image/video page fills the Ad Studio content area. The shell
+     header and the phone tab bar stay. Only this page is light. */
+  .create-media-surface {
+    flex: 1;
+    background: transparent;
+  }
+
+  .app-shell.create-home-surface .page-content:has([data-testid="create-media-page"]) {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    background: linear-gradient(180deg, #e7f6ef 0%, #eef2fb 34%, #f7f5fb 70%, #ffffff 100%);
+  }
+
+  @media (max-width: 1023px) {
+    html.mobile-browser .app-shell.create-home-surface .page-content:has([data-testid="create-media-page"]) {
+      padding: 0 0 calc(7rem + env(safe-area-inset-bottom, 0px));
+    }
+  }
+
   /* The library keeps its own page header on desktop, so the shell title
      bar stays hidden there. The page uses the same dark surface as the app. */
   .app-shell.library-surface .page-content {

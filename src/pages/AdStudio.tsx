@@ -10,6 +10,7 @@ import { toast } from '@/hooks/use-toast';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { PromptBox, type UiFile } from '@/components/ad-studio/PromptBox';
 import { FormatTiles, type FormatChoice } from '@/components/ad-studio/FormatTiles';
+import { CreateMediaButton, CreateMediaPage } from '@/components/ad-studio/CreateMediaPage';
 import { StyleSheet, stylesKey } from '@/components/ad-studio/StyleSheet';
 import { PlanReview } from '@/components/ad-studio/PlanReview';
 import { BuildingView, ErrorCard, PlanReadyCard, PlanningView, RecentStrip, ResultScreen } from '@/components/ad-studio/Stages';
@@ -73,6 +74,7 @@ const AdStudio: React.FC = () => {
   const [confirmRegen, setConfirmRegen] = useState(false);
   const [busy, setBusy] = useState<null | 'variations' | 'download'>(null);
   const [booted, setBooted] = useState(false);
+  const [createMedia, setCreateMedia] = useState(false);
   const runRef = useRef(0);
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
@@ -460,6 +462,8 @@ const AdStudio: React.FC = () => {
 
         <FormatTiles value={choice} onChange={onFormat} />
 
+        <CreateMediaButton onClick={() => setCreateMedia(true)} />
+
         <RecentStrip sessions={recent} onOpen={openSession} />
       </div>
     );
@@ -512,6 +516,14 @@ const AdStudio: React.FC = () => {
     );
   } else {
     body = <PlanningView step="reading" />;
+  }
+
+  if (createMedia) {
+    return (
+      <div className="flex min-h-full flex-1 flex-col" data-testid="ad-studio">
+        <CreateMediaPage userId={userId} onClose={() => setCreateMedia(false)} />
+      </div>
+    );
   }
 
   return (
