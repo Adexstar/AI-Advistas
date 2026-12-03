@@ -85,7 +85,7 @@ describe('AI Studio dock', () => {
     expect(screen.queryByRole('button', { name: 'Add a photo or video' })).not.toBeInTheDocument();
     expect(screen.queryByTestId('studio-photo-input')).not.toBeInTheDocument();
     expect(screen.getByTestId('studio-create')).toHaveTextContent('Generate · 1 credit');
-    expect(screen.getByTestId('studio-credits')).toHaveTextContent('48 of 2000 credits used · This uses 1');
+    expect(screen.getByTestId('studio-credits')).toHaveTextContent('2% used · Consumes 1%');
     expect(screen.getByText(creditResetLabel())).toBeInTheDocument();
     expect(dock.textContent?.toLowerCase()).not.toMatch(/kling|veo|runway|fal|endpoint|\bauto\b/);
   });

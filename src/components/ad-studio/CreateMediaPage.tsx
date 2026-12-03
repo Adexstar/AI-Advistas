@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Check, ChevronDown, Clock, Image as ImageIcon, Images, Loader2, Lock, Plus, RectangleHorizontal, Sparkles, X } from 'lucide-react';
+import { Ban, Check, ChevronDown, Clock, CloudUpload, Crown, Image as ImageIcon, Images, Loader2, Palette, Plus, Sparkles, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { usePlan } from '@/hooks/usePlan';
 import { toast } from '@/hooks/use-toast';
@@ -65,6 +65,15 @@ export function creditsFit(cost: number, used: number, allowance: number): boole
 
 export function creditsMeterText(input: { used: number | null; allowance: number | null; uses: number | null }): string {
   const parts: string[] = [];
+  if (input.used != null && input.allowance != null && input.allowance > 0) {
+    const usedPct = Math.min(100, Math.round((input.used / input.allowance) * 100));
+    parts.push(`${usedPct}% used`);
+    if (input.uses != null) {
+      const consumesPct = Math.max(1, Math.round((input.uses / input.allowance) * 100));
+      parts.push(`Consumes ${consumesPct}%`);
+    }
+    return parts.join(' · ');
+  }
   if (input.used != null && input.allowance != null) parts.push(`${input.used} of ${input.allowance} credits used`);
   if (input.uses != null) parts.push(`This uses ${input.uses}`);
   return parts.join(' · ');
@@ -272,31 +281,37 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
   const tierName = tier.charAt(0).toUpperCase() + tier.slice(1);
 
   return (
-    <div data-testid="create-media-page" className="create-media-surface relative flex min-h-full flex-1 flex-col px-4 pb-5 pt-3 sm:px-5">
-      <div className="mx-auto flex w-full max-w-[440px] flex-1 flex-col">
-        <div className="flex items-center justify-between">
-          <h1 className="text-[28px] font-semibold tracking-tight text-[#16161d]">Create</h1>
+    <div data-testid="create-media-page" className="create-media-surface ad-studio-glow relative flex min-h-full w-full flex-1 flex-col text-white">
+      <div className="w-full border-b border-white/10 px-4 py-3.5 sm:px-8">
+        <div className="relative mx-auto flex w-full max-w-[760px] items-center justify-center">
+          <h1 className="px-10 text-center text-[18px] font-semibold tracking-tight text-white sm:text-[22px]">
+            Create an <span className="ad-studio-gradient-text">image or video</span>
+          </h1>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="grid h-10 w-10 place-items-center rounded-full border border-black/5 bg-white text-neutral-700 shadow-[0_4px_16px_-10px_rgba(20,20,40,0.45)]"
+            className="absolute right-0 grid h-8 w-8 place-items-center rounded-lg text-white/75 transition hover:bg-white/10 hover:text-white"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
+      </div>
 
-        <div className="mt-4 grid grid-cols-2 rounded-full bg-white/55 p-1 shadow-[0_8px_24px_-18px_rgba(40,30,80,0.45)]" role="tablist" aria-label="Create">
+      <div className="mx-auto flex w-full max-w-[760px] flex-1 flex-col px-4 pb-6 pt-4 sm:px-8 sm:pt-5">
+        <div className="grid grid-cols-2 rounded-xl border border-white/[0.08] bg-white/[0.05] p-1" role="tablist" aria-label="Create">
           {(['image', 'video'] as const).map((item) => (
             <button
               key={item}
               type="button"
               role="tab"
               aria-selected={mode === item}
-              onClick={() => setMode(item)}
+              onClick={() => { setMode(item); setSheet(null); }}
               className={cn(
-                'h-11 rounded-full text-[15px] font-medium transition',
-                mode === item ? 'bg-white text-neutral-950 shadow-[0_4px_14px_-8px_rgba(30,20,60,0.45)]' : 'text-neutral-500',
+                'h-9 rounded-[9px] text-[14px] font-medium transition',
+                mode === item
+                  ? 'border border-[#8b5cf6]/40 bg-gradient-to-r from-[#7d5cff]/30 to-[#c084fc]/20 text-white shadow-[0_2px_14px_-4px_rgba(124,92,250,0.6)]'
+                  : 'text-white/55 hover:text-white/90',
               )}
             >
               {item === 'image' ? 'Image' : 'Video'}
@@ -315,135 +330,361 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
         ) : (
           <>
             {mode === 'video' && (
-              <button
-                type="button"
-                aria-label="Quality"
-                onClick={() => setSheet('quality')}
-                className="mt-4 flex w-full items-center gap-3 rounded-[22px] bg-white px-3 py-3 text-left shadow-[0_12px_36px_-22px_rgba(50,40,90,0.55)]"
-              >
-                <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-[#6d4aff] text-white">
-                  <Sparkles className="h-5 w-5" aria-hidden />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[16px] font-semibold text-neutral-950">{tierName}</span>
-                  <span className="mt-0.5 block text-[13px] leading-snug text-neutral-500">{tierCaption(plan, tier, modeForLengths)}</span>
-                </span>
-                <ChevronDown className="h-5 w-5 shrink-0 text-neutral-400" aria-hidden />
-              </button>
+              <div className="relative mt-5">
+                <label className="mb-2 block text-[14px] font-semibold text-white/90">Quality</label>
+                <button
+                  type="button"
+                  aria-label="Quality"
+                  aria-expanded={sheet === 'quality'}
+                  onClick={() => setSheet(sheet === 'quality' ? null : 'quality')}
+                  className={cn(
+                    'flex w-full items-center justify-between gap-3 rounded-xl border bg-[#15151e] px-3.5 py-2.5 text-left transition',
+                    sheet === 'quality'
+                      ? 'border-[#8b5cf6] ring-1 ring-[#8b5cf6]/35'
+                      : 'border-white/12 hover:border-white/25',
+                  )}
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[15px] font-normal text-white">{tierName}</span>
+                    <span className="sr-only">{tierCaption(plan, tier, modeForLengths)}</span>
+                  </span>
+                  <ChevronDown className={cn('h-4 w-4 shrink-0 text-white/60 transition-transform', sheet === 'quality' && 'rotate-180')} aria-hidden />
+                </button>
+
+                {sheet === 'quality' && (
+                  <>
+                    <div className="fixed inset-0 z-10" aria-hidden onClick={() => setSheet(null)} />
+                    <div
+                      role="dialog"
+                      aria-label="Quality"
+                      className="absolute left-0 right-0 top-full z-20 mt-2 overflow-hidden rounded-2xl border border-white/10 bg-[#181822] py-1.5 shadow-[0_16px_44px_rgba(0,0,0,0.55)]"
+                    >
+                      {TIERS.map((item) => {
+                        const bestLocked = item === 'best' && bestTierLocked(plan);
+                        const locked = bestLocked ? null : tierLockMessage(plan, item);
+                        const selected = !bestLocked && tier === item;
+                        return (
+                          <button
+                            key={item}
+                            type="button"
+                            disabled={!!locked}
+                            aria-disabled={bestLocked || !!locked || undefined}
+                            onClick={() => {
+                              if (bestLocked) { setBestNote(true); return; }
+                              setBestNote(false);
+                              setTier(item);
+                              setSheet(null);
+                            }}
+                            className={cn(
+                              'flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition',
+                              selected ? 'bg-[#7d5cff]/20' : 'hover:bg-white/[0.05]',
+                              (locked || bestLocked) && 'cursor-not-allowed opacity-60',
+                            )}
+                          >
+                            <span className="min-w-0 flex-1">
+                              <span className="flex items-center gap-2">
+                                <span className="block text-[15px] font-normal text-white">{item.charAt(0).toUpperCase() + item.slice(1)}</span>
+                                {bestLocked && <ProBadge />}
+                              </span>
+                              <span className="mt-0.5 block text-[13px] leading-snug text-white/55">{(bestLocked ? tierLockMessage(plan, item) : locked) ?? tierCaption(plan, item, modeForLengths)}</span>
+                            </span>
+                            {selected && <Check className="h-4 w-4 shrink-0 text-[#c4b5fd]" />}
+                            {(locked || bestLocked) && !selected && <Crown className="h-4 w-4 shrink-0 text-amber-400" />}
+                          </button>
+                        );
+                      })}
+                      {bestNote && <div className="px-4 pb-2"><BestLockNote /></div>}
+                    </div>
+                  </>
+                )}
+              </div>
             )}
 
-            <div className={cn('rounded-[24px] bg-white px-4 py-4 shadow-[0_14px_40px_-24px_rgba(50,40,90,0.5)]', mode === 'video' ? 'mt-3' : 'mt-4')}>
+            <div className="relative mt-4 flex flex-col rounded-2xl border border-white/10 bg-[#15151e]/90 px-4 pb-3 pt-4 transition focus-within:border-[#8b5cf6]/50">
+              {prompt.length > 0 && (
+                <button
+                  type="button"
+                  aria-label="Clear prompt"
+                  onClick={() => (mode === 'image' ? setImagePrompt('') : setVideoPrompt(''))}
+                  className="absolute right-3.5 top-3.5 grid h-5 w-5 place-items-center rounded-full bg-white/15 text-white transition hover:bg-white/25"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
               <textarea
                 value={prompt}
-                rows={3}
+                rows={5}
                 aria-label={mode === 'image' ? 'Describe an image' : 'Describe the video'}
-                placeholder={mode === 'image' ? 'Describe an image…' : 'Describe the video…'}
+                placeholder={mode === 'image' ? "Describe the image in your mind, and I'll bring it to life" : "Describe the video in your mind, and I'll bring it to life"}
                 onChange={(event) => (mode === 'image' ? setImagePrompt(event.target.value) : setVideoPrompt(event.target.value))}
-                className="block min-h-[84px] w-full resize-none bg-transparent text-[16px] leading-relaxed text-neutral-900 outline-none placeholder:text-neutral-400"
+                className="block min-h-[148px] w-full resize-none bg-transparent pr-7 text-[15px] leading-relaxed text-white outline-none placeholder:text-white/40"
               />
-            </div>
 
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              {mode === 'video' ? (
-                <>
-                  <button
-                    type="button"
-                    aria-label="Add a photo or a video"
-                    onClick={() => setSheet('add')}
-                    className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white text-neutral-700 shadow-[0_6px_16px_-10px_rgba(30,20,60,0.5)]"
-                  >
-                    <Plus className="h-4 w-4" />
-                  </button>
-                  <Chip label={`${duration}s`} ariaLabel="Length" icon={<Clock className="h-3.5 w-3.5" aria-hidden />} onClick={() => setSheet('length')} />
-                  {showResolution && (
-                    <Chip label={resolution} ariaLabel="Resolution" icon={<RectangleHorizontal className="h-3.5 w-3.5" aria-hidden />} onClick={() => setSheet('resolution')} />
+              <div className="relative mt-2 flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="relative flex items-center">
+                  {mode === 'video' && (
+                    <>
+                      <button
+                        type="button"
+                        aria-label="Add a photo or a video"
+                        onClick={() => setSheet(sheet === 'add' ? null : 'add')}
+                        className={cn(
+                          'grid h-8 w-8 shrink-0 place-items-center rounded-lg transition',
+                          sheet === 'add' ? 'bg-[#7d5cff]/25 text-white' : 'text-white/80 hover:bg-white/10 hover:text-white',
+                        )}
+                      >
+                        <Plus className="h-5 w-5" />
+                      </button>
+                      {sheet === 'add' && (
+                        <>
+                          <div className="fixed inset-0 z-10" aria-hidden onClick={() => setSheet(null)} />
+                          <div
+                            role="dialog"
+                            aria-label="Add a photo or a video"
+                            className="absolute bottom-full left-0 z-20 mb-2 w-[200px] overflow-hidden rounded-2xl border border-white/10 bg-[#181822] p-1.5 shadow-[0_16px_44px_rgba(0,0,0,0.6)]"
+                          >
+                            <MenuRow label="Add a photo" disabled={photos.length >= 4} onClick={() => photoRef.current?.click()} />
+                            <MenuRow label="Add a video" onClick={() => videoRef.current?.click()} />
+                          </div>
+                        </>
+                      )}
+                    </>
                   )}
-                  <Chip label={videoRatio} ariaLabel="Video size" icon={<RatioIcon ratio={videoRatio} />} onClick={() => setSheet('video-size')} />
-                </>
-              ) : (
-                <>
-                  <Chip label={style ? style.name : 'Style'} ariaLabel="Style" icon={<Sparkles className="h-3.5 w-3.5" aria-hidden />} highlighted={!!style} onClick={() => setSheet('style')} />
-                  <Chip label={String(count)} ariaLabel="Number of images" icon={<ImageIcon className="h-3.5 w-3.5" aria-hidden />} onClick={() => setSheet('count')} />
-                  <Chip label={imageRatio} ariaLabel="Size" icon={<RatioIcon ratio={imageRatio} />} onClick={() => setSheet('image-size')} />
-                </>
-              )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
+                  {mode === 'video' ? (
+                    <>
+                      <Chip label={`${duration}s`} ariaLabel="Length" active={sheet === 'length'} icon={<Clock className="h-4 w-4" aria-hidden />} onClick={() => setSheet(sheet === 'length' ? null : 'length')} />
+                      {showResolution && (
+                        <div className="relative">
+                          <Chip label={resolution} ariaLabel="Resolution" active={sheet === 'resolution'} onClick={() => setSheet(sheet === 'resolution' ? null : 'resolution')} />
+                          {sheet === 'resolution' && (
+                            <>
+                              <div className="fixed inset-0 z-10" aria-hidden onClick={() => setSheet(null)} />
+                              <div
+                                role="dialog"
+                                aria-label="Resolution"
+                                className="absolute right-0 top-full z-20 mt-2 w-[220px] overflow-hidden rounded-2xl border border-white/10 bg-[#181822] py-1.5 shadow-[0_16px_44px_rgba(0,0,0,0.55)]"
+                              >
+                                {RESOLUTIONS.map((item) => {
+                                  const locked = !resolutionAllowed(plan, item);
+                                  const selected = resolution === item;
+                                  return (
+                                    <button
+                                      key={item}
+                                      type="button"
+                                      disabled={locked}
+                                      onClick={() => { setResolution(item); setSheet(null); }}
+                                      className={cn(
+                                        'flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition',
+                                        selected ? 'bg-[#7d5cff]/20' : 'hover:bg-white/[0.05]',
+                                        locked && 'cursor-not-allowed opacity-60',
+                                      )}
+                                    >
+                                      <span className="min-w-0 flex-1">
+                                        <span className="block text-[15px] font-normal text-white">{item}</span>
+                                        <span className="mt-0.5 block text-[12px] text-white/55">{locked ? MESSAGES.resolution : RESOLUTION_DETAIL[item]}</span>
+                                      </span>
+                                      {selected && <Check className="h-4 w-4 shrink-0 text-[#c4b5fd]" />}
+                                      {locked && !selected && <Crown className="h-4 w-4 shrink-0 text-amber-400" />}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      )}
+                      <div className="relative">
+                        <Chip label={videoRatio} ariaLabel="Video size" active={sheet === 'video-size'} icon={<RatioIcon ratio={videoRatio} />} onClick={() => setSheet(sheet === 'video-size' ? null : 'video-size')} />
+                        {sheet === 'video-size' && (
+                          <>
+                            <div className="fixed inset-0 z-10" aria-hidden onClick={() => setSheet(null)} />
+                            <div
+                              role="dialog"
+                              aria-label="Size"
+                              className="absolute right-0 top-full z-20 mt-2 w-[250px] overflow-hidden rounded-2xl border border-white/10 bg-[#181822] py-1.5 shadow-[0_16px_44px_rgba(0,0,0,0.55)]"
+                            >
+                              {VIDEO_RATIOS.map((ratio) => {
+                                const selected = videoRatio === ratio;
+                                return (
+                                  <button
+                                    key={ratio}
+                                    type="button"
+                                    onClick={() => { setVideoRatio(ratio); setSheet(null); }}
+                                    className={cn(
+                                      'flex w-full items-center gap-3 px-4 py-2.5 text-left transition',
+                                      selected ? 'bg-[#7d5cff]/20' : 'hover:bg-white/[0.05]',
+                                    )}
+                                  >
+                                    <RatioIcon ratio={ratio} />
+                                    <span className="min-w-0 flex-1">
+                                      <span className="block text-[15px] font-normal text-white">{ratio}</span>
+                                      <span className="mt-0.5 block text-[12px] text-white/55">{VIDEO_SIZE_DETAIL[ratio]}</span>
+                                    </span>
+                                    {selected && <Check className="h-4 w-4 shrink-0 text-[#c4b5fd]" />}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <Chip label={style ? style.name : 'Style'} ariaLabel="Style" active={sheet === 'style'} icon={<Palette className="h-4 w-4" aria-hidden />} highlighted={!!style} onClick={() => setSheet(sheet === 'style' ? null : 'style')} />
+                      <div className="relative">
+                        <Chip label={String(count)} ariaLabel="Number of images" active={sheet === 'count'} icon={<ImageIcon className="h-4 w-4" aria-hidden />} onClick={() => setSheet(sheet === 'count' ? null : 'count')} />
+                        {sheet === 'count' && (
+                          <>
+                            <div className="fixed inset-0 z-10" aria-hidden onClick={() => setSheet(null)} />
+                            <div
+                              role="dialog"
+                              aria-label="Number of images"
+                              className="absolute right-0 top-full z-20 mt-2 w-[180px] overflow-hidden rounded-2xl border border-white/10 bg-[#181822] py-1.5 shadow-[0_16px_44px_rgba(0,0,0,0.55)]"
+                            >
+                              {IMAGE_COUNT.map((value) => (
+                                <button
+                                  key={value}
+                                  type="button"
+                                  onClick={() => { setCount(value); setSheet(null); }}
+                                  className={cn(
+                                    'flex w-full items-center justify-between px-4 py-2.5 text-left text-[15px] text-white transition',
+                                    count === value ? 'bg-[#7d5cff]/20' : 'hover:bg-white/[0.05]',
+                                  )}
+                                >
+                                  <span>{`${value} ${value === 1 ? 'image' : 'images'}`}</span>
+                                  {count === value && <Check className="h-4 w-4 text-[#c4b5fd]" />}
+                                </button>
+                              ))}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                      <Chip label={imageRatio} ariaLabel="Size" active={sheet === 'image-size'} icon={<RatioIcon ratio={imageRatio} />} onClick={() => setSheet(sheet === 'image-size' ? null : 'image-size')} />
+                    </>
+                  )}
+                </div>
+
+                {sheet === 'style' && mode === 'image' && (
+                  <>
+                    <div className="fixed inset-0 z-10" aria-hidden onClick={() => setSheet(null)} />
+                    <div
+                      role="dialog"
+                      aria-label="Style"
+                      className="absolute bottom-full left-0 right-0 z-20 mb-2 max-h-[360px] overflow-y-auto rounded-2xl border border-white/10 bg-[#181822] p-3.5 shadow-[0_18px_48px_rgba(0,0,0,0.6)]"
+                    >
+                      <div className="grid grid-cols-4 gap-3 sm:grid-cols-5">
+                        <StyleTile name="None" none selected={!style} onClick={() => { setStyleId(null); setSheet(null); }} />
+                        {styles.map((item) => (
+                          <StyleTile
+                            key={item.id}
+                            name={item.name}
+                            tint={item.tint}
+                            selected={style?.id === item.id}
+                            onClick={() => { setStyleId(item.id); setSheet(null); }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
 
             {mode === 'video' && (
               <section className="mt-5" aria-label="References">
-                <h2 className="text-[15px] font-semibold text-[#1c1c22]">References</h2>
-                <ul className="mt-3 flex flex-wrap gap-3">
-                  {photos.map((file) => <Thumb key={file.id} file={file} onRemove={() => setFiles((current) => current.filter((item) => item.id !== file.id))} />)}
-                  {clip && <Thumb file={clip} onRemove={() => setFiles((current) => current.filter((item) => item.id !== clip.id))} />}
-                  {photos.length < 4 && (
-                    <li>
-                      <button
-                        type="button"
-                        aria-label="Add another reference"
-                        onClick={() => setSheet('add')}
-                        className="grid h-[72px] w-[72px] place-items-center rounded-2xl border border-dashed border-neutral-300 bg-white/40 text-neutral-400"
-                      >
-                        <Plus className="h-5 w-5" />
-                      </button>
-                    </li>
-                  )}
-                </ul>
+                <h2 className="text-[13px] font-semibold text-white/90">References</h2>
+                {photos.length === 0 && !clip ? (
+                  <div className="mt-2.5 flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 bg-white/[0.03] px-4 py-5 text-center">
+                    <p className="text-[13px] text-white/55">Drop reference photos or a video here or</p>
+                    <button
+                      type="button"
+                      aria-label="Add another reference"
+                      onClick={() => setSheet('add')}
+                      className="mt-3 inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/[0.06] px-4 py-2 text-[14px] font-semibold text-white transition hover:bg-white/[0.12]"
+                    >
+                      <CloudUpload className="h-4 w-4 text-[#c4b5fd]" aria-hidden />
+                      Choose references
+                      <ChevronDown className="h-4 w-4 text-white/60" aria-hidden />
+                    </button>
+                  </div>
+                ) : (
+                  <ul className="mt-3 flex flex-wrap gap-3">
+                    {photos.map((file) => <Thumb key={file.id} file={file} onRemove={() => setFiles((current) => current.filter((item) => item.id !== file.id))} />)}
+                    {clip && <Thumb file={clip} onRemove={() => setFiles((current) => current.filter((item) => item.id !== clip.id))} />}
+                    {photos.length < 4 && (
+                      <li>
+                        <button
+                          type="button"
+                          aria-label="Add another reference"
+                          onClick={() => setSheet('add')}
+                          className="grid h-[116px] w-[88px] place-items-center rounded-2xl border border-dashed border-white/15 bg-white/[0.03] text-white/55 transition hover:border-white/30 hover:bg-white/[0.06]"
+                        >
+                          <Plus className="h-5 w-5" />
+                        </button>
+                      </li>
+                    )}
+                  </ul>
+                )}
               </section>
             )}
 
-            <div className="mt-auto pt-8">
-              <button
-                type="button"
-                aria-label="Generate"
-                aria-busy={busy}
-                disabled={!ready}
-                onClick={generate}
-                className={cn(
-                  'flex h-14 w-full items-center justify-center gap-2 rounded-full text-[17px] font-semibold transition',
-                  ready
-                    ? 'bg-gradient-to-r from-[#7c5cff] to-[#6246f5] text-white shadow-[0_14px_30px_-12px_rgba(98,70,245,0.9)]'
-                    : 'bg-[#e7e7ec] text-[#b0b0b8]',
-                )}
-              >
-                {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Sparkles className="h-5 w-5" aria-hidden />}
-                Generate
-              </button>
-
-              {meter && (
-                <div
-                  className="mt-4 h-[3px] overflow-hidden rounded-full bg-[#e4e4ea]"
-                  role="meter"
-                  aria-label="Credits used"
-                  aria-valuemin={0}
-                  aria-valuemax={meter.allowance}
-                  aria-valuenow={Math.min(meter.used, meter.allowance)}
-                  data-testid="credit-meter"
-                  data-state={overBudget ? 'blocked' : 'available'}
+            <div className="mt-auto pt-6">
+              <div className="border-t border-white/10 pt-5">
+                <button
+                  type="button"
+                  aria-label="Generate"
+                  aria-busy={busy}
+                  disabled={!ready}
+                  onClick={generate}
+                  className="ad-studio-primary flex h-12 w-full items-center justify-center gap-2 rounded-xl text-[15px] font-semibold transition hover:brightness-105"
                 >
+                  {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" aria-hidden />}
+                  Generate
+                </button>
+
+                {meter && (
                   <div
-                    className={cn('h-full rounded-full', overBudget ? 'bg-[#ff3b5c]' : 'bg-[#6d4aff]')}
-                    style={{ width: overBudget ? '100%' : meter.used > 0 ? `max(${meter.percent}%, 4px)` : '0%' }}
-                  />
-                </div>
-              )}
+                    className="mt-4 h-[6px] overflow-hidden rounded-full bg-white/10"
+                    role="meter"
+                    aria-label="Credits used"
+                    aria-valuemin={0}
+                    aria-valuemax={meter.allowance}
+                    aria-valuenow={Math.min(meter.used, meter.allowance)}
+                    data-testid="credit-meter"
+                    data-state={overBudget ? 'blocked' : 'available'}
+                  >
+                    <div
+                      className={cn(
+                        'h-full rounded-full transition-all',
+                        overBudget ? 'bg-[#e11d48]' : 'bg-gradient-to-r from-[#8b5cf6] to-[#c084fc]',
+                      )}
+                      style={{ width: overBudget ? '100%' : meter.used > 0 ? `max(${meter.percent}%, 4px)` : '0%' }}
+                    />
+                  </div>
+                )}
 
-              <div className={cn('flex items-start justify-between gap-3 text-[12px] leading-snug text-neutral-500', meter ? 'mt-2' : 'mt-3')}>
-                <p data-testid="media-credits">{meterText}</p>
-                <p className="shrink-0 text-right">{creditResetLabel()}</p>
+                <div className={cn('flex items-start justify-between gap-3 text-[12px] leading-snug text-white/60', meter ? 'mt-2' : 'mt-3')}>
+                  <p data-testid="media-credits">{meterText}</p>
+                  <p className="shrink-0 text-right">{creditResetLabel()}</p>
+                </div>
+
+                {note && <p data-testid="media-note" className="mt-3 text-[13px] leading-snug text-white/75">{note}</p>}
+                {overBudget && (
+                  <div data-testid="credit-shortfall" className="mt-3 rounded-xl border border-white/10 bg-[#181822] px-4 py-3.5 text-center">
+                    <p className="text-[13px] leading-snug text-white/85">This task needs more AI allowance than you have left.</p>
+                    <Link to="/billing" className="mt-1.5 inline-flex items-center justify-center gap-1.5 text-[14px] font-medium text-[#c4b5fd] underline underline-offset-2 hover:text-white">
+                      <Crown className="h-4 w-4 text-amber-400" aria-hidden />
+                      Get more AI
+                    </Link>
+                  </div>
+                )}
+                {phase && <p className="mt-2 text-[13px] text-white/65" role="status">{phase}</p>}
+                {error && <p className="mt-2 text-[13px] text-rose-400" role="alert">{error}</p>}
               </div>
-
-              {note && <p data-testid="media-note" className="mt-3 text-[15px] leading-snug text-neutral-800">{note}</p>}
-              {overBudget && (
-                <div data-testid="credit-shortfall" className="mt-3 rounded-[22px] bg-white px-4 py-4 text-center shadow-[0_12px_32px_-22px_rgba(40,30,80,0.5)]">
-                  <p className="text-[15px] leading-snug text-neutral-800">This task needs more credits than you have left.</p>
-                  <Link to="/billing" className="mt-2 inline-flex items-center justify-center gap-1.5 text-[16px] font-semibold text-[#5c45f5]">
-                    <Sparkles className="h-4 w-4" aria-hidden />
-                    Get more
-                  </Link>
-                </div>
-              )}
-              {phase && <p className="mt-2 text-[14px] text-neutral-600" role="status">{phase}</p>}
-              {error && <p className="mt-2 text-[14px] text-red-700" role="alert">{error}</p>}
             </div>
           </>
         )}
@@ -455,40 +696,6 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
           <input ref={videoRef} type="file" accept={ACCEPT.video} className="hidden" aria-hidden tabIndex={-1} data-testid="media-video" onChange={(event) => { const picked = Array.from(event.target.files ?? []); event.target.value = ''; if (picked.length) void addFiles('video', picked); }} />
         </>
       )}
-
-      {sheet === 'add' && (
-        <FloatMenu onClose={() => setSheet(null)}>
-          <MenuRow label="Add a photo" disabled={photos.length >= 4} onClick={() => photoRef.current?.click()} />
-          <MenuRow label="Add a video" onClick={() => videoRef.current?.click()} />
-        </FloatMenu>
-      )}
-      {sheet === 'count' && (
-        <FloatMenu onClose={() => setSheet(null)}>
-          {IMAGE_COUNT.map((value) => (
-            <MenuRow
-              key={value}
-              label={`${value} ${value === 1 ? 'image' : 'images'}`}
-              selected={count === value}
-              onClick={() => { setCount(value); setSheet(null); }}
-            />
-          ))}
-        </FloatMenu>
-      )}
-
-      <OptionSheet title="Style" open={sheet === 'style'} onClose={() => setSheet(null)}>
-        <div className="grid grid-cols-4 gap-3">
-          <StyleTile name="None" selected={!style} onClick={() => { setStyleId(null); setSheet(null); }} />
-          {styles.map((item) => (
-            <StyleTile
-              key={item.id}
-              name={item.name}
-              tint={item.tint}
-              selected={style?.id === item.id}
-              onClick={() => { setStyleId(item.id); setSheet(null); }}
-            />
-          ))}
-        </div>
-      </OptionSheet>
 
       <OptionSheet title="Size" open={sheet === 'image-size'} onClose={() => setSheet(null)}>
         {IMAGE_RATIOS.map((ratio) => (
@@ -503,32 +710,6 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
         ))}
       </OptionSheet>
 
-      <OptionSheet title="Quality" open={sheet === 'quality'} onClose={() => { setBestNote(false); setSheet(null); }}>
-        {TIERS.map((item) => {
-          const bestLocked = item === 'best' && bestTierLocked(plan);
-          const locked = bestLocked ? null : tierLockMessage(plan, item);
-          return (
-            <OptionRow
-              key={item}
-              title={item.charAt(0).toUpperCase() + item.slice(1)}
-              detail={locked ?? tierCaption(plan, item, modeForLengths)}
-              selected={!bestLocked && tier === item}
-              disabled={!!locked}
-              dimmed={bestLocked}
-              badge={bestLocked ? <ProBadge tone="light" /> : undefined}
-              icon={<span className={cn('grid h-11 w-11 shrink-0 place-items-center rounded-2xl text-white', locked || bestLocked ? 'bg-[#ddd4fb] text-[#6d5bd6]' : item === 'better' ? 'bg-[#5b45e0]' : 'bg-[#6d4aff]')}>{locked || bestLocked ? <Lock className="h-4 w-4" /> : null}</span>}
-              onClick={() => {
-                if (bestLocked) { setBestNote(true); return; }
-                setBestNote(false);
-                setTier(item);
-                setSheet(null);
-              }}
-            />
-          );
-        })}
-        {bestNote && <BestLockNote tone="light" />}
-      </OptionSheet>
-
       <OptionSheet title="Length" open={sheet === 'length'} onClose={() => setSheet(null)}>
         {lengthsFor(plan, tier, modeForLengths).map((seconds) => (
           <OptionRow
@@ -539,48 +720,23 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
           />
         ))}
       </OptionSheet>
-
-      <OptionSheet title="Resolution" open={sheet === 'resolution'} onClose={() => setSheet(null)}>
-        {RESOLUTIONS.map((item) => {
-          const locked = !resolutionAllowed(plan, item);
-          return (
-            <OptionRow
-              key={item}
-              title={item}
-              detail={locked ? MESSAGES.resolution : RESOLUTION_DETAIL[item]}
-              selected={resolution === item}
-              disabled={locked}
-              onClick={() => { setResolution(item); setSheet(null); }}
-            />
-          );
-        })}
-      </OptionSheet>
-
-      <OptionSheet title="Size" open={sheet === 'video-size'} onClose={() => setSheet(null)}>
-        {VIDEO_RATIOS.map((ratio) => (
-          <OptionRow
-            key={ratio}
-            title={ratio}
-            detail={VIDEO_SIZE_DETAIL[ratio]}
-            selected={videoRatio === ratio}
-            icon={<RatioMark ratio={ratio} />}
-            onClick={() => { setVideoRatio(ratio); setSheet(null); }}
-          />
-        ))}
-      </OptionSheet>
     </div>
   );
 };
 
-function Chip({ label, ariaLabel, onClick, icon, highlighted = false }: { label: string; ariaLabel: string; onClick: () => void; icon?: React.ReactNode; highlighted?: boolean }) {
+function Chip({ label, ariaLabel, onClick, icon, highlighted = false, active = false }: { label: string; ariaLabel: string; onClick: () => void; icon?: React.ReactNode; highlighted?: boolean; active?: boolean }) {
   return (
     <button
       type="button"
       aria-label={ariaLabel}
       onClick={onClick}
       className={cn(
-        'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium shadow-[0_6px_16px_-12px_rgba(30,20,60,0.55)]',
-        highlighted ? 'bg-[#efeaff] text-[#5c3ee0]' : 'bg-white text-neutral-800',
+        'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-medium transition',
+        active
+          ? 'bg-[#7d5cff]/25 text-white'
+          : highlighted
+            ? 'bg-[#7d5cff]/20 text-[#c4b5fd]'
+            : 'text-white/75 hover:bg-white/10 hover:text-white',
       )}
     >
       {icon}
@@ -591,7 +747,7 @@ function Chip({ label, ariaLabel, onClick, icon, highlighted = false }: { label:
 
 function Thumb({ file, onRemove }: { file: LocalFile; onRemove: () => void }) {
   return (
-    <li className="relative h-[72px] w-[72px] shrink-0 overflow-hidden rounded-2xl bg-[#f3ecdf]">
+    <li className="relative h-[112px] w-[88px] shrink-0 overflow-hidden rounded-2xl bg-[#f3ecdf] shadow-xs">
       {file.kind === 'video' ? (
         <video src={file.url} muted className="h-full w-full object-cover" aria-label={file.name} />
       ) : (
@@ -602,7 +758,7 @@ function Thumb({ file, onRemove }: { file: LocalFile; onRemove: () => void }) {
           <Loader2 className="h-4 w-4 animate-spin text-neutral-700" />
         </span>
       )}
-      <button type="button" aria-label={`Remove ${file.name}`} onClick={onRemove} className="absolute left-1 top-1 grid h-5 w-5 place-items-center rounded-full bg-black/70 text-white">
+      <button type="button" aria-label={`Remove ${file.name}`} onClick={onRemove} className="absolute right-1.5 top-1.5 grid h-5 w-5 place-items-center rounded-full bg-black/70 text-white transition hover:bg-black">
         <X className="h-3 w-3" />
       </button>
     </li>
@@ -640,8 +796,8 @@ function navBottom(): string {
 function FloatMenu({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
   return createPortal(
     <div className="fixed inset-x-0 top-0 z-30" style={{ bottom: navBottom() }}>
-      <button type="button" aria-label="Close menu" className="absolute inset-0 bg-black/25" onClick={onClose} />
-      <div className="absolute left-1/2 top-[42%] w-[min(240px,calc(100%-3rem))] -translate-x-1/2 -translate-y-1/2 rounded-[22px] bg-white p-1.5 shadow-[0_24px_60px_-24px_rgba(20,20,40,0.55)]">
+      <button type="button" aria-label="Close menu" className="absolute inset-0 bg-black/55" onClick={onClose} />
+      <div className="absolute left-1/2 top-[42%] w-[min(240px,calc(100%-3rem))] -translate-x-1/2 -translate-y-1/2 rounded-[22px] border border-white/10 bg-[#181822] p-1.5 shadow-[0_24px_60px_-24px_rgba(0,0,0,0.8)]">
         {children}
       </div>
     </div>,
@@ -656,13 +812,13 @@ function MenuRow({ label, selected = false, disabled = false, onClick }: { label
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        'flex w-full items-center justify-between rounded-2xl px-3.5 py-3 text-left text-[16px] text-neutral-900',
-        selected && 'bg-[#f3eefe]',
-        disabled && 'text-neutral-400',
+        'flex w-full items-center justify-between rounded-2xl px-3.5 py-3 text-left text-[15px] text-white transition hover:bg-white/[0.06]',
+        selected && 'bg-[#7d5cff]/20',
+        disabled && 'text-white/35',
       )}
     >
       {label}
-      {selected && <Check className="h-4 w-4 text-[#5c45f5]" />}
+      {selected && <Check className="h-4 w-4 text-[#c4b5fd]" />}
     </button>
   );
 }
@@ -671,15 +827,10 @@ function OptionSheet({ title, open, onClose, children }: { title: string; open: 
   if (!open) return null;
   return createPortal(
     <div className="fixed inset-x-0 top-0 z-30 flex flex-col justify-end" style={{ bottom: navBottom() }} role="dialog" aria-modal="true" aria-label={title}>
-      <button type="button" aria-label="Close" className="absolute inset-0 bg-[#1a1a22]/35" onClick={onClose} />
-      <div className="relative max-h-[78%] overflow-y-auto rounded-t-[28px] bg-white px-4 pb-6 pt-3 shadow-[0_-12px_40px_-24px_rgba(20,20,40,0.4)]">
-        <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-neutral-200" />
-        <div className="mb-2 flex items-center justify-between">
-          <h2 className="text-[20px] font-semibold text-neutral-950">{title}</h2>
-          <button type="button" aria-label={`Close ${title}`} onClick={onClose} className="grid h-9 w-9 place-items-center rounded-full text-neutral-500">
-            <X className="h-5 w-5" />
-          </button>
-        </div>
+      <button type="button" aria-label="Close" className="absolute inset-0 bg-black/60" onClick={onClose} />
+      <div className="relative mx-auto max-h-[78%] w-full max-w-[760px] overflow-y-auto rounded-t-[24px] border-t border-white/10 bg-[#161620] pb-6 pt-3 text-white shadow-[0_-12px_40px_rgba(0,0,0,0.6)]">
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" />
+        <button type="button" aria-label={`Close ${title}`} onClick={onClose} className="sr-only">Close {title}</button>
         <div className="flex flex-col">{children}</div>
       </div>
     </div>,
@@ -687,13 +838,11 @@ function OptionSheet({ title, open, onClose, children }: { title: string; open: 
   );
 }
 
-function OptionRow({ title, detail, selected, disabled, dimmed, badge, icon, onClick }: {
+function OptionRow({ title, detail, selected, disabled, icon, onClick }: {
   title: string;
   detail?: string;
   selected: boolean;
   disabled?: boolean;
-  dimmed?: boolean;
-  badge?: React.ReactNode;
   icon?: React.ReactNode;
   onClick: () => void;
 }) {
@@ -701,24 +850,20 @@ function OptionRow({ title, detail, selected, disabled, dimmed, badge, icon, onC
     <button
       type="button"
       disabled={disabled}
-      aria-disabled={dimmed || disabled || undefined}
       onClick={onClick}
       className={cn(
-        'flex w-full items-center gap-3 rounded-2xl px-2 py-3 text-left',
-        selected && 'bg-[#f4efff]',
-        (disabled || dimmed) && 'opacity-60',
+        'flex w-full items-center gap-3 px-5 py-3 text-left transition',
+        selected ? 'bg-[#7d5cff]/20' : 'hover:bg-white/[0.05]',
+        disabled && 'opacity-60',
       )}
     >
       {icon}
       <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-2">
-          <span className={cn('block text-[17px] font-medium', dimmed ? 'text-neutral-400' : 'text-neutral-950')}>{title}</span>
-          {badge}
-        </span>
-        {detail && <span className="mt-0.5 block text-[13px] leading-snug text-neutral-500">{detail}</span>}
+        <span className="block text-[15px] font-normal text-white">{title}</span>
+        {detail && <span className="mt-0.5 block text-[13px] leading-snug text-white/55">{detail}</span>}
       </span>
-      {selected && <Check className="h-5 w-5 shrink-0 text-[#5c45f5]" />}
-      {disabled && !selected && <Lock className="h-4 w-4 shrink-0 text-neutral-400" />}
+      {selected && <Check className="h-4 w-4 shrink-0 text-[#c4b5fd]" />}
+      {disabled && !selected && <Crown className="h-4 w-4 shrink-0 text-amber-400" />}
     </button>
   );
 }
@@ -743,14 +888,19 @@ function RatioMark({ ratio }: { ratio: string }) {
   );
 }
 
-function StyleTile({ name, tint, selected, onClick }: { name: string; tint?: [string, string]; selected: boolean; onClick: () => void }) {
+function StyleTile({ name, tint, selected, none = false, onClick }: { name: string; tint?: [string, string]; selected: boolean; none?: boolean; onClick: () => void }) {
   return (
     <button type="button" onClick={onClick} aria-pressed={selected} className="min-w-0 text-center">
       <span
-        className={cn('block aspect-square w-full rounded-[22px] border', selected ? 'border-[#5c45f5] shadow-[0_0_0_1px_#5c45f5]' : 'border-black/5')}
-        style={{ background: tint ? `linear-gradient(160deg, ${tint[0]}, ${tint[1]})` : 'linear-gradient(180deg, #ffffff, #f4f4f6)' }}
-      />
-      <span className={cn('mt-1.5 line-clamp-2 min-h-[2.2em] text-[11px] font-medium leading-tight', selected ? 'text-[#5c45f5]' : 'text-neutral-600')}>{name}</span>
+        className={cn(
+          'grid aspect-square w-full place-items-center rounded-[18px] border transition',
+          selected ? 'border-[#a78bfa] ring-2 ring-[#8b5cf6]/45' : 'border-white/10',
+        )}
+        style={{ background: tint ? `linear-gradient(160deg, ${tint[0]}, ${tint[1]})` : '#222230' }}
+      >
+        {none && <Ban className="h-5 w-5 text-white/75" aria-hidden />}
+      </span>
+      <span className={cn('mt-1.5 line-clamp-2 min-h-[2.2em] text-[12px] font-medium leading-tight', selected ? 'text-[#c4b5fd]' : 'text-white/70')}>{name}</span>
     </button>
   );
 }
