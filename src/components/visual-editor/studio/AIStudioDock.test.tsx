@@ -30,7 +30,6 @@ vi.mock('@/services/billing/invokeGeneration', () => ({
   invokeGeneration,
   generationDone: vi.fn(),
   generationAttempt: (scope: string) => ({ idempotencyKey: `${scope}:key`, scopeKey: `${scope}:key` }),
-  generationKey: (scope: string) => `${scope}:key`,
   resumeBody: (_scope: string, fresh: Record<string, unknown>) => fresh,
   keepWatching: () => ({ continueWhile: () => true }),
 }));

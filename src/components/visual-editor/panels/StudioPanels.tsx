@@ -11,7 +11,7 @@ import { checkUpload, uploadErrorMessage } from '@/lib/adStudio/uploads';
 import { useAuth } from '@/hooks/useAuth';
 import { toast } from '@/hooks/use-toast';
 import { usePlan } from '@/hooks/usePlan';
-import { generationDone, generationKey, invokeGeneration, keepWatching, resumeBody } from '@/services/billing/invokeGeneration';
+import { generationAttempt, generationDone, invokeGeneration, keepWatching, resumeBody } from '@/services/billing/invokeGeneration';
 import { QualityChoice, videoCredits } from '@/components/billing/QualityChoice';
 import type { Resolution, Tier } from '@/services/billing/lockedPlan';
 import { placeFittedImage, replaceImageKeepingFrame } from '@/components/visual-editor/canvasImagePlacement';
@@ -248,13 +248,14 @@ export const TemplatesPanel: React.FC<{
     setBusy(true);
     try {
       const scope = `search-image:${prompt.trim().slice(0, 40)}`;
+      const attempt = generationAttempt(scope);
       const { data: generated, error: genErrorMessage, pending } = await invokeGeneration('generate-ad-image', resumeBody(scope, {
         product: prompt.trim(),
         prompt: prompt.trim(),
         platform: (platform || 'instagram').toLowerCase(),
         count: 1,
-        idempotencyKey: generationKey(scope),
-        scopeKey: scope,
+        idempotencyKey: attempt.idempotencyKey,
+        scopeKey: attempt.scopeKey,
       }), keepWatching(scope, () => mounted.current));
       if (pending) {
         toast({ title: 'Still rendering', description: 'The picture is still rendering. This check did not start another one.' });
@@ -1166,13 +1167,14 @@ export const AIStudioPanel: React.FC<{
         throw new Error('Add a photo. Text alone cannot generate a video.');
       }
       const scope = `panel:${activeTab}:${prompt.trim().slice(0, 40)}`;
+      const attempt = generationAttempt(scope);
       const { data, error, pending } = await invokeGeneration(activeTab === 'videos' ? 'generate-ad-video' : 'generate-ad-image', resumeBody(scope, {
         product: prompt.trim(),
         prompt: prompt.trim(),
         platform: (platform || 'instagram').toLowerCase(),
         ...(activeTab === 'videos' ? { firstFrame: photo, duration, tier, resolution } : { count: 1 }),
-        idempotencyKey: generationKey(scope),
-        scopeKey: scope,
+        idempotencyKey: attempt.idempotencyKey,
+        scopeKey: attempt.scopeKey,
       }), keepWatching(scope, () => mounted.current, () => setRendering('Still rendering…')));
       if (pending) {
         setRendering('Still rendering…');

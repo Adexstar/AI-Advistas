@@ -28,7 +28,6 @@ vi.mock('@/services/billing/invokeGeneration', () => ({
   invokeGeneration,
   generationDone,
   generationAttempt: (scope: string) => ({ idempotencyKey: `${scope}:key`, scopeKey: `${scope}:key` }),
-  generationKey: (scope: string) => `${scope}:key`,
   generationRequestId: (data: { requestId?: string } | null) => data?.requestId || '',
   rememberedJob: () => remembered.id,
   rememberJob: vi.fn(),
