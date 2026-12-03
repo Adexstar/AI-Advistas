@@ -16,6 +16,7 @@ import { useProviders } from '@/lib/adStudio/providers';
 import {
   generationDone, generationKey, generationRequestId, invokeGeneration, keepWatching, rememberedJob, rememberJob,
 } from '@/services/billing/invokeGeneration';
+import { BestLockNote, ProBadge, bestTierLocked, fallbackTier } from '@/components/billing/BestQualityLock';
 import { MESSAGES, planSlug, type Resolution, type Tier } from '@/services/billing/lockedPlan';
 import {
   IMAGE_COUNT, IMAGE_RATIOS, IMAGE_SCOPE, IMAGE_SIZE_DETAIL, RESOLUTION_DETAIL, VIDEO_RATIOS, VIDEO_SCOPE, VIDEO_SIZE_DETAIL,
@@ -97,6 +98,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
   const [duration, setDuration] = useState(5);
   const [files, setFiles] = useState<LocalFile[]>([]);
   const [sheet, setSheet] = useState<SheetName>(null);
+  const [bestNote, setBestNote] = useState(false);
   const [busy, setBusy] = useState(false);
   const [phase, setPhase] = useState('');
   const [error, setError] = useState('');
@@ -147,6 +149,11 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [sheet]);
+
+  useEffect(() => {
+    const next = fallbackTier(plan, tier);
+    if (next !== tier) setTier(next);
+  }, [plan, tier]);
 
   const running = useRef(false);
 
@@ -353,29 +360,40 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
                       className="absolute left-0 right-0 top-full z-20 mt-2 overflow-hidden rounded-2xl border border-white/10 bg-[#181822] py-1.5 shadow-[0_16px_44px_rgba(0,0,0,0.55)]"
                     >
                       {TIERS.map((item) => {
-                        const locked = tierLockMessage(plan, item);
-                        const selected = tier === item;
+                        const bestLocked = item === 'best' && bestTierLocked(plan);
+                        const locked = bestLocked ? null : tierLockMessage(plan, item);
+                        const selected = !bestLocked && tier === item;
                         return (
                           <button
                             key={item}
                             type="button"
                             disabled={!!locked}
-                            onClick={() => { setTier(item); setSheet(null); }}
+                            aria-disabled={bestLocked || !!locked || undefined}
+                            onClick={() => {
+                              if (bestLocked) { setBestNote(true); return; }
+                              setBestNote(false);
+                              setTier(item);
+                              setSheet(null);
+                            }}
                             className={cn(
                               'flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition',
                               selected ? 'bg-[#7d5cff]/20' : 'hover:bg-white/[0.05]',
-                              locked && 'cursor-not-allowed opacity-60',
+                              (locked || bestLocked) && 'cursor-not-allowed opacity-60',
                             )}
                           >
                             <span className="min-w-0 flex-1">
-                              <span className="block text-[15px] font-normal text-white">{item.charAt(0).toUpperCase() + item.slice(1)}</span>
-                              <span className="mt-0.5 block text-[13px] leading-snug text-white/55">{locked ?? tierCaption(plan, item, modeForLengths)}</span>
+                              <span className="flex items-center gap-2">
+                                <span className="block text-[15px] font-normal text-white">{item.charAt(0).toUpperCase() + item.slice(1)}</span>
+                                {bestLocked && <ProBadge />}
+                              </span>
+                              <span className="mt-0.5 block text-[13px] leading-snug text-white/55">{(bestLocked ? tierLockMessage(plan, item) : locked) ?? tierCaption(plan, item, modeForLengths)}</span>
                             </span>
                             {selected && <Check className="h-4 w-4 shrink-0 text-[#c4b5fd]" />}
-                            {locked && !selected && <Crown className="h-4 w-4 shrink-0 text-amber-400" />}
+                            {(locked || bestLocked) && !selected && <Crown className="h-4 w-4 shrink-0 text-amber-400" />}
                           </button>
                         );
                       })}
+                      {bestNote && <div className="px-4 pb-2"><BestLockNote /></div>}
                     </div>
                   </>
                 )}

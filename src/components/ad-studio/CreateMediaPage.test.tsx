@@ -191,9 +191,15 @@ describe('Create image or video page', () => {
     renderPage();
     fireEvent.click(screen.getByRole('tab', { name: 'Video' }));
     fireEvent.click(screen.getByRole('button', { name: 'Quality' }));
-    expect(screen.getByRole('button', { name: /Best/ })).toBeDisabled();
+    const best = screen.getByRole('button', { name: /Best/ });
+    expect(best).toHaveAttribute('aria-disabled', 'true');
+    expect(best).toHaveTextContent('Pro');
     expect(screen.getByRole('button', { name: /Better/ })).toBeDisabled();
     expect(screen.getByText('Best is available on Pro.')).toBeInTheDocument();
+    fireEvent.click(best);
+    expect(screen.getByTestId('best-lock-note')).toHaveTextContent('Best is on Pro');
+    expect(screen.getByRole('link', { name: 'Upgrade' })).toHaveAttribute('href', '/billing');
+    expect(screen.getByRole('button', { name: 'Quality' })).toHaveTextContent('Good');
     fireEvent.click(screen.getByRole('button', { name: 'Quality' }));
     fireEvent.click(screen.getByRole('button', { name: 'Resolution' }));
     expect(screen.getByRole('button', { name: /720p/ })).toBeDisabled();

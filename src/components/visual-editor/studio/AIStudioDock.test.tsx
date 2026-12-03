@@ -1,0 +1,185 @@
+import React from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { creditResetLabel } from '@/components/ad-studio/CreateMediaPage';
+
+const planState = vi.hoisted(() => ({
+  current: 'pro',
+  balance: { spentMonth: 48, monthlyAllowance: 2000, dailyCap: 400, plan: 'pro' } as null | { spentMonth: number; monthlyAllowance: number; dailyCap: number; plan: string },
+}));
+const invokeGeneration = vi.hoisted(() => vi.fn());
+const uploadAttachment = vi.hoisted(() => vi.fn());
+
+vi.mock('@/hooks/usePlan', () => ({
+  usePlan: () => ({ currentPlan: planState.current, loading: false, creditBalance: planState.balance, subscription: null }),
+}));
+
+vi.mock('@/hooks/useAuth', () => ({
+  useAuth: () => ({ user: { id: 'user-1' }, session: null, loading: false }),
+}));
+
+vi.mock('@/hooks/use-toast', () => ({ toast: vi.fn() }));
+
+vi.mock('@/lib/adStudio/providers', () => ({
+  useProviders: () => ({ data: { known: true, text: true, image: true, video: true, raw: { fal: true } } }),
+}));
+
+vi.mock('@/services/billing/invokeGeneration', () => ({
+  invokeGeneration,
+  generationDone: vi.fn(),
+  generationKey: (scope: string) => `${scope}:key`,
+  resumeBody: (_scope: string, fresh: Record<string, unknown>) => fresh,
+  keepWatching: () => ({ continueWhile: () => true }),
+}));
+
+vi.mock('@/lib/adStudio/uploads', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/adStudio/uploads')>('@/lib/adStudio/uploads');
+  return { ...actual, uploadAttachment };
+});
+
+import { AIStudioDock } from './AIStudioDock';
+
+function renderDock() {
+  return render(
+    <MemoryRouter>
+      <AIStudioDock
+        canvasWidth={1080}
+        canvasHeight={1080}
+        onAddImage={vi.fn()}
+        onAddVideo={vi.fn()}
+        onClose={vi.fn()}
+      />
+    </MemoryRouter>,
+  );
+}
+
+async function chooseVideo() {
+  fireEvent.click(screen.getByRole('button', { name: 'Generation mode' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Video' }));
+}
+
+describe('AI Studio dock', () => {
+  beforeEach(() => {
+    planState.current = 'pro';
+    planState.balance = { spentMonth: 48, monthlyAllowance: 2000, dailyCap: 400, plan: 'pro' };
+    invokeGeneration.mockReset();
+    invokeGeneration.mockResolvedValue({ data: { imageUrl: 'https://cdn.example/out.png', images: ['https://cdn.example/out.png'] }, error: null, pending: false });
+    uploadAttachment.mockReset();
+    uploadAttachment.mockImplementation(async (_userId: string, file: File, kind: string) => ({
+      id: 'uploaded',
+      kind,
+      name: file.name,
+      url: kind === 'video' ? 'https://cdn.example/clip.mp4' : 'https://cdn.example/brush.jpg',
+      path: 'path',
+      mime: file.type,
+    }));
+    vi.stubGlobal('URL', { ...URL, createObjectURL: () => 'blob:brush', revokeObjectURL: () => {} });
+  });
+
+  it('renders the image composer without references or model names', () => {
+    renderDock();
+    const dock = screen.getByTestId('ai-studio-dock');
+    expect(screen.getByRole('heading', { name: 'AI Studio' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Studio product photo' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add a photo or video' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('studio-photo-input')).not.toBeInTheDocument();
+    expect(screen.getByTestId('studio-create')).toHaveTextContent('Generate · 1 credit');
+    expect(screen.getByTestId('studio-credits')).toHaveTextContent('2% used · Consumes 1%');
+    expect(screen.getByText(creditResetLabel())).toBeInTheDocument();
+    expect(dock.textContent?.toLowerCase()).not.toMatch(/kling|veo|runway|fal|endpoint|\bauto\b/);
+  });
+
+  it('fills the prompt from a chip and generates a text-only image', async () => {
+    renderDock();
+    fireEvent.click(screen.getByRole('button', { name: 'Studio product photo' }));
+    expect(screen.getByLabelText('Prompt')).toHaveValue('A clean product still, even daylight, no text.');
+    fireEvent.click(screen.getByTestId('studio-create'));
+    expect(invokeGeneration).toHaveBeenCalledWith('generate-ad-image', expect.objectContaining({
+      prompt: 'A clean product still, even daylight, no text.',
+      count: 1,
+      width: 1080,
+      height: 1080,
+    }), expect.anything());
+    const body = invokeGeneration.mock.calls[0][1] as Record<string, unknown>;
+    expect(body.references).toBeUndefined();
+    expect(body.firstFrame).toBeUndefined();
+    expect(body.videoUrl).toBeUndefined();
+    expect(await screen.findByRole('button', { name: 'Add to canvas' })).toBeInTheDocument();
+  });
+
+  it('blocks video until a reference is added, then prices Best at 720p', async () => {
+    renderDock();
+    await chooseVideo();
+    expect(screen.getByTestId('studio-video-hint')).toHaveTextContent('Add a photo or video first');
+    expect(screen.getByTestId('studio-create')).toBeDisabled();
+    expect(screen.getByTestId('studio-create')).toHaveTextContent('Generate · 20 credits');
+    expect(screen.getByRole('button', { name: 'Add a photo or video' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('studio-settings'));
+    expect(screen.getByRole('button', { name: /Good/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Better/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Best/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Auto/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Best/ }));
+    expect(screen.getByRole('button', { name: '720p' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('button', { name: '480p' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '10s' })).toBeDisabled();
+    expect(screen.getByTestId('studio-create')).toHaveTextContent('Generate · 110 credits');
+
+    fireEvent.change(screen.getByTestId('studio-photo-input'), {
+      target: { files: [new File(['png'], 'brush.png', { type: 'image/png' })] },
+    });
+    expect(await screen.findByTestId('studio-reference')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Animate my product photo' }));
+    await waitFor(() => expect(screen.getByTestId('studio-create')).toBeEnabled());
+    expect(screen.queryByTestId('studio-video-hint')).not.toBeInTheDocument();
+
+    invokeGeneration.mockResolvedValueOnce({ data: { videoUrl: 'https://cdn.example/out.mp4' }, error: null, pending: false });
+    fireEvent.click(screen.getByTestId('studio-create'));
+    expect(invokeGeneration).toHaveBeenCalledWith('generate-ad-video', expect.objectContaining({
+      tier: 'best',
+      resolution: '720p',
+      duration: 5,
+      firstFrame: 'https://cdn.example/brush.jpg',
+    }), expect.anything());
+    const body = invokeGeneration.mock.calls[0][1] as Record<string, unknown>;
+    expect(body.videoUrl).toBeUndefined();
+    expect(body).not.toHaveProperty('audio');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove brush.png' }));
+    expect(screen.queryByTestId('studio-reference')).not.toBeInTheDocument();
+    expect(screen.getByTestId('studio-video-hint')).toBeInTheDocument();
+    expect(screen.getByTestId('studio-create')).toBeDisabled();
+  });
+
+  it('locks Best on Free and Starter and keeps Good selected', async () => {
+    for (const plan of ['free', 'starter'] as const) {
+      planState.current = plan;
+      planState.balance = { spentMonth: 0, monthlyAllowance: plan === 'free' ? 100 : 500, dailyCap: 40, plan };
+      const view = renderDock();
+      await chooseVideo();
+      fireEvent.click(screen.getByTestId('studio-settings'));
+      const best = screen.getByRole('button', { name: /Best/ });
+      expect(best).toHaveAttribute('aria-disabled', 'true');
+      expect(best).toHaveTextContent('Pro');
+      expect(best).toHaveAttribute('aria-pressed', 'false');
+      fireEvent.click(best);
+      expect(screen.getByTestId('best-lock-note')).toHaveTextContent('Best is on Pro');
+      expect(screen.getByRole('link', { name: 'Upgrade' })).toHaveAttribute('href', '/billing');
+      expect(screen.getByRole('button', { name: /Good/ })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      view.unmount();
+    }
+  });
+
+  it('shows only aspect ratio while image settings are open', () => {
+    renderDock();
+    fireEvent.click(screen.getByTestId('studio-settings'));
+    expect(screen.getByText('Aspect ratio')).toBeInTheDocument();
+    expect(screen.queryByText('Quality')).not.toBeInTheDocument();
+    expect(screen.queryByText('Duration')).not.toBeInTheDocument();
+    expect(screen.queryByText('Resolution')).not.toBeInTheDocument();
+    expect(screen.queryByText('Created in this session')).not.toBeInTheDocument();
+  });
+});
