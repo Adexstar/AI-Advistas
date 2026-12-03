@@ -61,7 +61,7 @@ import { CREATE_RAIL, EDITOR_TOOLS, FONT_COMBOS, TEXT_STYLES, VIDEO_RAIL, matchT
 import { applyImageFilters, neutralImageAdjustments, type ImageAdjustments, type ImagePreset } from '@/components/visual-editor/imageAdjustments';
 import { StudioTimeline } from '@/components/visual-editor/StudioTimeline';
 import { AnimatePresets, AudioAddSheet, DurationPanel, ElementMenu, FadePanel, KeySlot, TrimPanel, VolumePanel } from '@/components/visual-editor/EditorSheets';
-import { addTimelineAudio, addTimelinePhoto, addTimelineVideo, detachFrame, ensureObjectClip, isFrameTarget, placeDirectorSequence, setPlacementClock, writeClip, type DirectorSequence } from '@/components/visual-editor/placeMedia';
+import { addTimelineAudio, addTimelinePhoto, addTimelineVideo, detachFrame, ensureObjectClip, isFrameTarget, setPlacementClock, writeClip } from '@/components/visual-editor/placeMedia';
 import { splitClip, projectDuration } from '@/components/visual-editor/videoTimeline';
 import { syncMedia } from '@/components/visual-editor/playback';
 import { recordCanvas } from '@/components/visual-editor/exportTimeline';
@@ -114,7 +114,7 @@ const INSTA_STORY = [
 ];
 
 /* ---------- Left Icon Rail (Canva-style) ---------- */
-const IconRail: React.FC<{ active: string; onChange: (id: string) => void }> = ({ active, onChange }) => {
+const IconRail: React.FC<{ active: string; studioOpen?: boolean; onChange: (id: string) => void }> = ({ active, studioOpen = false, onChange }) => {
   const navigate = useNavigate();
   const { theme, setTheme } = useAppTheme();
   return (
@@ -127,7 +127,7 @@ const IconRail: React.FC<{ active: string; onChange: (id: string) => void }> = (
     <nav className="flex-1 space-y-0.5 overflow-y-auto px-1.5 pb-2 pt-1">
       {LEFT_TABS.map((t) => {
         const Icon = t.icon;
-        const isActive = active === t.id;
+        const isActive = t.id === 'ai-studio' ? studioOpen || active === t.id : active === t.id;
         return (
           <button
             key={t.id}
@@ -2475,10 +2475,21 @@ const EditorInner: React.FC = () => {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<string>(() => {
     if (typeof window === 'undefined') return 'templates';
-    if (searchParams.get('studio') === '1') return 'ai-studio';
-    const saved = window.localStorage.getItem('advista.editor.activeTab');
     if (searchParams.get('selectTemplate') === '1') return 'templates';
-    return saved && LEFT_TABS.some((t) => t.id === saved) ? saved : 'templates';
+    const saved = window.localStorage.getItem('advista.editor.activeTab');
+    if (!saved || saved === 'ai-studio' || saved === 'studio-slot') return 'templates';
+    return LEFT_TABS.some((t) => t.id === saved) ? saved : 'templates';
+  });
+  const [studioOpen, setStudioOpen] = useState(() => {
+    if (typeof window === 'undefined') return searchParams.get('studio') === '1';
+    if (searchParams.get('studio') === '1') return true;
+    try {
+      if (window.sessionStorage.getItem('advista.studio.draft')) return true;
+      const saved = window.localStorage.getItem('advista.editor.activeTab');
+      return saved === 'ai-studio' || saved === 'studio-slot';
+    } catch {
+      return false;
+    }
   });
   const [activeTool, setActiveTool] = useState<string | null>(null);
   const [projectName, setProjectName] = useState('Untitled Creative');
@@ -2551,17 +2562,26 @@ const EditorInner: React.FC = () => {
   const [pageIdx, setPageIdx] = useState(0);
   const artboard = (preset === 'custom' && customArtboard) ? customArtboard : (ARTBOARD_PRESETS[preset] ?? ARTBOARD_PRESETS.instagramPortrait);
   const isMobile = useIsMobile();
-  const studioBoot = useRef(false);
+  const studioBoot = useRef((() => {
+    if (searchParams.get('studio') === '1') return true;
+    try {
+      if (typeof window !== 'undefined' && window.sessionStorage.getItem('advista.studio.draft')) return true;
+      const saved = typeof window !== 'undefined' ? window.localStorage.getItem('advista.editor.activeTab') : '';
+      return saved === 'ai-studio' || saved === 'studio-slot';
+    } catch {
+      return false;
+    }
+  })());
   useEffect(() => {
-    if (studioBoot.current) return;
-    const fromQuery = searchParams.get('studio') === '1';
-    const fromDraft = typeof window !== 'undefined' && window.sessionStorage.getItem('advista.studio.draft');
-    if (!fromQuery && !fromDraft) return;
-    studioBoot.current = true;
+    if (!studioBoot.current) return;
     setPanelCollapsed(false);
-    setActiveTab('ai-studio');
     if (isMobile) {
+      setActiveTab('ai-studio');
       setSheetExpanded(true);
+      setStudioOpen(false);
+    } else {
+      setStudioOpen(true);
+      setActiveTab((tab) => (tab === 'ai-studio' || tab === 'studio-slot' ? 'templates' : tab));
     }
   }, [isMobile, searchParams]);
   const { videoUrl } = useVisualEditor();
@@ -3357,11 +3377,29 @@ const EditorInner: React.FC = () => {
     return () => { canvas.off('object:added', place); };
   }, [canvas, editorMode, markChanged]);
 
+  const openStudio = useCallback(() => {
+    studioBoot.current = true;
+    setActiveTool(null);
+    if (isMobile) {
+      setPanelCollapsed(false);
+      setActiveTab('ai-studio');
+      setSheetFull(false);
+      setSheetExpanded(true);
+      return;
+    }
+    setPanelCollapsed(window.innerWidth < 1180);
+    setStudioOpen(true);
+  }, [isMobile]);
+
   const openCreateTool = (id: string) => {
     if (id === 'uploads') {
       mediaInputRef.current?.click();
     }
     const panel = panelForCreateTool(id);
+    if (panel === 'ai-studio' && !isMobile) {
+      openStudio();
+      return;
+    }
     if (activeTab === panel && sheetExpanded && !activeTool) {
       setSheetExpanded(false);
       setSheetFull(false);
@@ -3489,14 +3527,14 @@ const EditorInner: React.FC = () => {
   }, [activeTab]);
 
   const selectTab = useCallback((id: string) => {
-    setPanelCollapsed(false);
-    setActiveTab(id === 'studio-slot' ? 'ai-studio' : id);
-    setActiveTool(null);
-    if (isMobile && (id === 'ai-studio' || id === 'studio-slot')) {
-      setSheetFull(false);
-      setSheetExpanded(true);
+    if (id === 'ai-studio' || id === 'studio-slot') {
+      openStudio();
+      return;
     }
-  }, [isMobile]);
+    setPanelCollapsed(false);
+    setActiveTab(id);
+    setActiveTool(null);
+  }, [openStudio]);
 
   // ---- Preview / Publish / Pages ----
   const openPreview = useCallback(() => {
@@ -3591,25 +3629,25 @@ const EditorInner: React.FC = () => {
     void placed.then(() => markChanged());
   };
 
+  const closeStudio = () => {
+    studioBoot.current = false;
+    setStudioOpen(false);
+    setSheetExpanded(false);
+    setSheetFull(false);
+    if (activeTab === 'studio-slot' || activeTab === 'ai-studio') setActiveTab('templates');
+  };
+
   const studioDock = (compact: boolean) => (
     <AIStudioDock
       canvasWidth={artboard.width}
       canvasHeight={artboard.height}
       compact={compact}
-      embedded
+      header={!isMobile}
+      padded={!isMobile}
       selectedUrl={selectionMediaUrl(selected)}
       onAddImage={(url) => placeStudioResult(url, 'image')}
       onAddVideo={(url) => placeStudioResult(url, 'video')}
-      onPlaceSequence={(sequence: DirectorSequence) => {
-        if (!canvas) return;
-        void placeDirectorSequence(canvas, sequence).then(() => markChanged());
-      }}
-      onExpand={() => setSheetFull(true)}
-      onClose={() => {
-        setSheetExpanded(false);
-        setSheetFull(false);
-        if (activeTab === 'studio-slot' || activeTab === 'ai-studio') setActiveTab('templates');
-      }}
+      onClose={closeStudio}
     />
   );
 
@@ -3634,7 +3672,7 @@ const EditorInner: React.FC = () => {
       case 'studio-slot':
       case 'ai-studio':
         return (
-          <div className="h-full min-h-0 overflow-y-auto p-3">
+          <div className="h-full min-h-0 overflow-hidden">
             {studioDock(isMobile && !sheetFull)}
           </div>
         );
@@ -3764,7 +3802,7 @@ const EditorInner: React.FC = () => {
             <button type="button" aria-label="More layer actions" title="More" aria-expanded={moreOpen} onClick={() => setMoreOpen((open) => !open)} className="flex h-7 w-7 items-center justify-center rounded-md text-white/90 hover:bg-white/10"><MoreHorizontal className="h-3.5 w-3.5" /></button>
             {moreOpen && (
               <div className="absolute right-0 top-10 z-40 w-40 rounded-xl border border-white/10 bg-[#1A1A1A] p-1 text-left text-xs text-white shadow-xl">
-                <button type="button" className="block w-full rounded-lg px-3 py-2 text-left hover:bg-white/10" onClick={() => { setMoreOpen(false); setPanelCollapsed(false); setActiveTab('ai-studio'); if (isMobile) { setSheetFull(false); setSheetExpanded(true); } }}>AI suggestions</button>
+                <button type="button" className="block w-full rounded-lg px-3 py-2 text-left hover:bg-white/10" onClick={() => { setMoreOpen(false); openStudio(); }}>AI suggestions</button>
                 <button type="button" className="block w-full rounded-lg px-3 py-2 text-left hover:bg-white/10" onClick={() => {
                   setMoreOpen(false);
                   if (selectionType === 'text') { canvas?.setActiveObject(selected); (selected as any).enterEditing?.(); canvas?.requestRenderAll(); }
@@ -3967,7 +4005,7 @@ const EditorInner: React.FC = () => {
           <div className="editor-main flex flex-1 overflow-hidden min-h-0">
             {/* Left: Icon Rail + Panel */}
             <div className="editor-left-panel relative flex h-full overflow-hidden">
-              <IconRail active={aiStudioActive ? 'ai-studio' : activeTab} onChange={selectTab} />
+              <IconRail active={aiStudioActive ? 'ai-studio' : activeTab} studioOpen={studioOpen} onChange={selectTab} />
               <div className={cn(
                 'editor-panel-content studio-panel relative hidden h-full w-[328px] shrink-0 flex-col overflow-hidden border-r border-[#2a2b2d] bg-[#151618] md:flex',
                 panelCollapsed && '!hidden',
@@ -4069,8 +4107,14 @@ const EditorInner: React.FC = () => {
               )}
             </div>
 
-            {/* Desktop inspector — properties only (AI Studio lives in the left sidebar) */}
-            {selected && rightOpen && (
+            {studioOpen && (
+              <div className="hidden h-full w-[360px] shrink-0 border-l border-[#272a34] md:flex">
+                {studioDock(false)}
+              </div>
+            )}
+
+            {/* Desktop inspector — properties only. AI Studio uses the 360px dock. */}
+            {selected && rightOpen && !studioOpen && (
                <div className="editor-right-panel studio-panel hidden w-[260px] shrink-0 overflow-y-auto border-l lg:flex">
                 <RightPanel selected={selected} canvas={canvas} onClose={() => setRightOpen(false)} preset={preset} customArtboard={customArtboard} onPresetChange={changeArtboardPreset} />
               </div>

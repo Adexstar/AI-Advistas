@@ -61,7 +61,7 @@ export function matchTextStyle(query: string, item: TextStyle) {
 export function panelForCreateTool(id: string) {
   if (id === 'camera') return 'uploads';
   if (id === 'tools') return 'tools';
-  // Mobile rail "AI Studio" and desktop left rail share the same left-panel tab.
+  // Mobile rail "AI Studio" opens the editor sheet. Desktop opens the right-hand dock.
   if (id === 'studio-slot') return 'ai-studio';
   return id;
 }
