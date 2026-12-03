@@ -173,6 +173,22 @@ describe('AI Studio dock', () => {
     }
   });
 
+  it('shows an upload failure and the size limit in the studio alert', async () => {
+    uploadAttachment.mockRejectedValueOnce(new Error("Uploads aren't set up yet"));
+    renderDock();
+    await chooseVideo();
+    fireEvent.change(screen.getByTestId('studio-photo-input'), {
+      target: { files: [new File(['png'], 'brush.png', { type: 'image/png' })] },
+    });
+    expect(await screen.findByTestId('studio-error')).toHaveTextContent("Uploads aren't set up yet");
+
+    const huge = new File(['x'], 'huge.png', { type: 'image/png' });
+    Object.defineProperty(huge, 'size', { value: 51 * 1024 * 1024 });
+    fireEvent.change(screen.getByTestId('studio-photo-input'), { target: { files: [huge] } });
+    expect(await screen.findByText('huge.png is larger than 50 MB.')).toBeInTheDocument();
+    expect(uploadAttachment).toHaveBeenCalledTimes(1);
+  });
+
   it('shows only aspect ratio while image settings are open', () => {
     renderDock();
     fireEvent.click(screen.getByTestId('studio-settings'));

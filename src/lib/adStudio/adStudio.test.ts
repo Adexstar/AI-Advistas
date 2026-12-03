@@ -193,7 +193,8 @@ describe('uploads', () => {
   const file = (name: string, type: string, mb: number) => Object.defineProperty(new File([''], name, { type }), 'size', { value: mb * 1024 * 1024 }) as File;
   it('rejects the wrong type and files that are too large', () => {
     expect(checkFile(file('a.pdf', 'application/pdf', 1), 'image')).toBeTruthy();
-    expect(checkFile(file('a.png', 'image/png', 20), 'image')).toBeTruthy();
+    expect(checkFile(file('a.png', 'image/png', 51), 'image')).toMatch(/50 MB/);
+    expect(checkFile(file('a.png', 'image/png', 20), 'image')).toBeNull();
     expect(checkFile(file('a.png', 'image/png', 2), 'image')).toBeNull();
     expect(checkFile(file('a.png', 'image/png', 2), 'video')).toBeTruthy();
   });
