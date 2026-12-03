@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createLedger } from '../../../supabase/functions/_shared/creditLedger.ts';
-import { falImageBody, falVideoBody } from '../../../supabase/functions/_shared/falRequest.ts';
+import { falImageBody, falPollFailure, falStatusStep, falVideoBody } from '../../../supabase/functions/_shared/falRequest.ts';
 import { ENDPOINTS, FLUX_ENDPOINT, IDEOGRAM_ENDPOINT } from '../../../supabase/functions/_shared/falEndpoints.ts';
-import { chargeablePhotos, legalVideoChoice, planSlug, quoteImage, quoteVideo } from '../../../supabase/functions/_shared/lockedPlan.ts';
+import { chargeablePhotos, legalVideoChoice, planSlug, quoteImage, quoteVideo, refundNotice } from '../../../supabase/functions/_shared/lockedPlan.ts';
 import { runCharged } from '../../../supabase/functions/_shared/runCharged.ts';
 import type { BeginInput } from '../../../supabase/functions/_shared/creditLedger.ts';
 
@@ -248,6 +248,140 @@ describe('credit ledger', () => {
     expect(ledger.account(user)?.spentDay).toBe(40);
   });
 
+  it('refunds when submit throws, when polling throws, and when fal returns 4xx or FAILED', async () => {
+    const ledger = createLedger();
+    const submitted = await runCharged({
+      key: () => 'present',
+      begin: () => ledger.begin(video()),
+      attach: () => undefined,
+      settle: (id, outcome, extra) => { ledger.settle(id, outcome, extra); },
+      submit: async () => { throw new Error('down'); },
+      poll: async () => ({ state: 'success', asset: { videoUrl: 'https://cdn.example/v.mp4' } }),
+      find: () => null,
+    });
+    expect(submitted.http).toBe(502);
+    expect(submitted.body.creditsReturned).toBe(20);
+    expect(submitted.body.error).toBe(refundNotice(20));
+    expect(ledger.account(user)?.spentMonth).toBe(0);
+
+    const polled = await runCharged({
+      key: () => 'present',
+      begin: () => ledger.begin({ ...video(), idempotencyKey: 'poll-throw' }),
+      attach: (id, job) => { ledger.settle(id, 'pending', { providerJobId: job.requestId }); },
+      settle: (id, outcome, extra) => { ledger.settle(id, outcome, extra); },
+      submit: async () => ({ requestId: 'job-throw' }),
+      poll: async () => { throw new Error('socket hang up'); },
+      find: () => null,
+    });
+    expect(polled.http).toBe(502);
+    expect(polled.body.creditsReturned).toBe(20);
+    expect(ledger.rows.find((row) => row.idempotencyKey === 'poll-throw')?.status).toBe('refunded');
+    expect(ledger.account(user)?.spentMonth).toBe(0);
+
+    expect(falPollFailure(422, { status: 'IN_PROGRESS' })).toEqual({ state: 'failed', error: 'provider 422' });
+    expect(falStatusStep(200, { status: 'FAILED' })).toBe('failed');
+    expect(falPollFailure(200, { status: 'FAILED' })).toEqual({ state: 'failed', error: 'failed' });
+    expect(falPollFailure(503, {})).toEqual({ state: 'failed', error: 'provider' });
+    expect(falStatusStep(200, { status: 'IN_QUEUE' })).toBe('pending');
+    const rejected = falPollFailure(422, { status: 'IN_PROGRESS' });
+    const status = await runCharged({
+      key: () => 'present',
+      begin: () => ledger.begin({ ...video(), idempotencyKey: 'status-4xx' }),
+      attach: (id, job) => { ledger.settle(id, 'pending', { providerJobId: job.requestId }); },
+      settle: (id, outcome, extra) => { ledger.settle(id, outcome, extra); },
+      submit: async () => ({ requestId: 'job-4xx' }),
+      poll: async () => rejected || { state: 'pending' },
+      find: () => null,
+    });
+    expect(status.body.code).toBe('refunded');
+    expect(status.body.creditsReturned).toBe(20);
+    expect(ledger.rows.find((row) => row.idempotencyKey === 'status-4xx')?.status).toBe('refunded');
+    const failed = falPollFailure(200, { status: 'FAILED' });
+    const providerFailed = await runCharged({
+      key: () => 'present',
+      begin: () => ledger.begin({ ...video(), idempotencyKey: 'status-failed' }),
+      attach: () => undefined,
+      settle: (id, outcome, extra) => { ledger.settle(id, outcome, extra); },
+      submit: async () => ({ requestId: 'job-failed' }),
+      poll: async () => failed || { state: 'pending' },
+      find: () => null,
+    });
+    expect(providerFailed.body.creditsReturned).toBe(20);
+    expect(ledger.account(user)?.spentMonth).toBe(0);
+  });
+
+  it('logs a settle error and does not say the credits were returned', async () => {
+    const ledger = createLedger();
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const result = await runCharged({
+      key: () => 'present',
+      begin: () => ledger.begin(video()),
+      attach: () => undefined,
+      settle: async () => { throw new Error('rpc down'); },
+      submit: async () => { throw new Error('down'); },
+      poll: async () => ({ state: 'failed', error: 'down' }),
+      find: () => null,
+    });
+    expect(result.http).toBe(500);
+    expect(result.body.code).toBe('settle_failed');
+    expect(result.body.creditsReturned).toBe(0);
+    expect(String(result.body.error)).not.toMatch(/were returned/);
+    expect(ledger.account(user)?.spentMonth).toBe(20);
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it('refunds stale holds once and does not replay a new attempt onto an old scope', () => {
+    const ledger = createLedger();
+    const opened = new Date('2026-12-03T12:00:00Z');
+    const proVideo = (key: string) => ({
+      ...video(),
+      plan: 'pro' as const,
+      idempotencyKey: key,
+      createdAt: opened,
+      now: opened,
+      video: { ...video().video!, plan: 'pro' as const },
+    });
+    const image = ledger.begin({
+      userId: user,
+      plan: 'pro',
+      job: 'image',
+      idempotencyKey: 'img',
+      createdAt: opened,
+      now: opened,
+      image: { plan: 'pro', textInImage: false, speed: 'turbo', width: 1024, height: 1024, quantity: 1 },
+    });
+    const clip = ledger.begin(proVideo('vid'));
+    const bare = ledger.begin(proVideo('bare'));
+    if (!image.ok || !clip.ok || !bare.ok) throw new Error('hold');
+    ledger.settle(image.ledgerId, 'pending', { providerJobId: 'img-job' });
+    ledger.settle(clip.ledgerId, 'pending', { providerJobId: 'vid-job' });
+
+    expect(ledger.sweep(user, new Date('2026-12-03T12:04:00Z'))).toBe(0);
+    expect(ledger.sweep(user, new Date('2026-12-03T12:05:00Z'))).toBe(1);
+    expect(ledger.rows.find((row) => row.idempotencyKey === 'bare')?.status).toBe('refunded');
+    expect(ledger.rows.find((row) => row.idempotencyKey === 'img')?.status).toBe('pending');
+    expect(ledger.sweep(user, new Date('2026-12-03T12:10:00Z'))).toBe(1);
+    expect(ledger.rows.find((row) => row.idempotencyKey === 'img')?.status).toBe('refunded');
+    expect(ledger.rows.find((row) => row.idempotencyKey === 'vid')?.status).toBe('pending');
+    expect(ledger.sweep(user, new Date('2026-12-03T12:30:00Z'))).toBe(1);
+    expect(ledger.rows.find((row) => row.idempotencyKey === 'vid')?.status).toBe('refunded');
+    const spent = ledger.account(user)?.spentMonth;
+    expect(spent).toBe(0);
+    expect(ledger.sweep(user, new Date('2026-12-03T13:00:00Z'))).toBe(0);
+    ledger.settle(clip.ledgerId, 'failed', { error: 'again', now: new Date('2026-12-03T13:00:00Z') });
+    expect(ledger.account(user)?.spentMonth).toBe(spent);
+
+    const done = ledger.begin({ ...video(), idempotencyKey: 'done', scopeKey: 'create-media:video', now: opened });
+    if (!done.ok) throw new Error('done');
+    ledger.settle(done.ledgerId, 'success', { result: { videoUrl: 'https://cdn.example/old.mp4' } });
+    const replay = ledger.begin({ ...video(), idempotencyKey: 'again', scopeKey: 'create-media:video', now: opened });
+    expect(replay.ok && replay.replay && replay.ledgerId).toBe(done.ledgerId);
+    const fresh = ledger.begin({ ...video(), idempotencyKey: 'fresh', scopeKey: 'create-media:video:fresh', now: opened });
+    expect(fresh.ok && fresh.replay).toBe(false);
+    expect(fresh.ok && fresh.ledgerId).not.toBe(done.ledgerId);
+  });
+
   it('resets the daily bucket on the next UTC day and still enforces the month', () => {
     const ledger = createLedger();
     const day = new Date('2026-11-29T12:00:00Z');
@@ -279,5 +413,25 @@ describe('credit migration', () => {
     expect(sql).not.toContain('usage_count = usage_count + 1');
     expect(sql).toContain("'replaced', true");
     expect(sql.slice(sql.indexOf('FUNCTION public.credit_ledger'))).not.toContain("'endpoint'");
+  });
+
+  it('refunds stale generations through settle_generation on balance, begin, and lookup', () => {
+    const sweep = readFileSync('supabase/migrations/20261203220000_sweep_stale_generations.sql', 'utf8');
+    expect(sweep).toContain('private.settle_generation');
+    expect(sweep).not.toMatch(/FUNCTION\s+(private|public)\.refund/i);
+    expect(sweep).toContain("interval '5 minutes'");
+    expect(sweep).toContain("interval '10 minutes'");
+    expect(sweep).toContain("interval '30 minutes'");
+    expect(sweep).toContain('REVOKE ALL ON FUNCTION private.sweep_stale_generations(uuid) FROM PUBLIC, anon, authenticated');
+    expect(sweep).toContain('credit_ledger_pending_created');
+    expect(sweep).toContain('--   $$SELECT private.sweep_stale_generations(NULL)$$');
+    const begin = sweep.slice(sweep.indexOf('FUNCTION private.begin_generation'), sweep.indexOf('FUNCTION private.lookup_generation'));
+    expect(begin.indexOf('sweep_stale_generations(p_user_id)')).toBeGreaterThan(-1);
+    expect(begin.indexOf('sweep_stale_generations(p_user_id)')).toBeLessThan(begin.indexOf('idempotency_key = v_key'));
+    const lookup = sweep.slice(sweep.indexOf('FUNCTION private.lookup_generation'), sweep.indexOf('FUNCTION public.credit_balance'));
+    expect(lookup).toContain('sweep_stale_generations(p_user_id)');
+    expect(lookup).not.toContain('STABLE');
+    const balance = sweep.slice(sweep.indexOf('FUNCTION public.credit_balance'));
+    expect(balance.indexOf('sweep_stale_generations(v_uid)')).toBeLessThan(balance.indexOf('FOR UPDATE'));
   });
 });

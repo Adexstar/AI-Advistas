@@ -57,6 +57,28 @@ export const MESSAGES = {
   prompt: 'A prompt is required.',
 } as const;
 
+/** Shown when a hold is returned. The number is the credits that were refunded. */
+export function refundNotice(credits: number): string {
+  const amount = Number.isFinite(credits) ? Math.max(0, Math.trunc(credits)) : 0;
+  return `Generation failed. Your ${amount} credits were returned.`;
+}
+
+/** True when the response says a positive credit hold was returned. */
+export function shouldRefreshCredits(
+  data: { creditsReturned?: unknown; code?: unknown; status?: unknown } | null | undefined,
+  error?: string | null,
+): boolean {
+  if (
+    data
+    && typeof data.creditsReturned === 'number'
+    && data.creditsReturned > 0
+    && (data.code === 'refunded' || data.status === 'refunded' || data.status === 'failed')
+  ) {
+    return true;
+  }
+  return typeof error === 'string' && /^Generation failed\. Your [1-9]\d* credits were returned\.$/.test(error);
+}
+
 export function planSlug(raw: string | null | undefined, active: boolean): PlanSlug {
   if (!active) return 'free';
   const slug = (raw || '').toLowerCase();

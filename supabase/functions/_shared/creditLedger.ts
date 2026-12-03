@@ -32,6 +32,7 @@ export interface LedgerRow {
   status: LedgerStatus;
   result: unknown;
   error: string | null;
+  createdAt: Date;
 }
 
 export interface Account {
@@ -52,6 +53,8 @@ export interface BeginInput {
   image?: ImageRequest;
   idempotencyKey: string;
   scopeKey?: string | null;
+  /** When the hold was opened. Defaults to the wall clock, not the allowance clock. */
+  createdAt?: Date;
 }
 
 export interface BeginOk {
@@ -136,6 +139,7 @@ export function createLedger() {
   function begin(input: BeginInput): BeginResult {
     if (!input.idempotencyKey) return { ok: false, code: 'invalid', message: MESSAGES.missingKey };
     const now = input.now ?? new Date();
+    sweep(input.userId, now);
     const existing = rows.find((row) => row.userId === input.userId && row.idempotencyKey === input.idempotencyKey);
     if (existing) return replay(existing);
     if (input.scopeKey) {
@@ -179,6 +183,7 @@ export function createLedger() {
       status: 'pending',
       result: null,
       error: null,
+      createdAt: input.createdAt ?? new Date(),
     };
     rows.push(row);
     holder.spentMonth += quote.credits;
@@ -229,10 +234,33 @@ export function createLedger() {
   }
 
   function byJob(userId: string, jobId: string): LedgerRow | undefined {
+    sweep(userId, new Date());
     return rows.find((row) => row.userId === userId && row.providerJobId === jobId);
   }
 
-  return { begin, settle, account: (userId: string) => accounts.get(userId), rows, byJob };
+  function stale(row: LedgerRow, now: Date): boolean {
+    if (row.status !== 'pending') return false;
+    const age = now.getTime() - row.createdAt.getTime();
+    const minute = 60 * 1000;
+    if (!row.providerJobId && age >= 5 * minute) return true;
+    if (row.job === 'image' && age >= 10 * minute) return true;
+    if (row.job === 'video' && age >= 30 * minute) return true;
+    return false;
+  }
+
+  /** Refunds stale pending holds for one user. A second call does not refund again. */
+  function sweep(userId: string | null, now = new Date()): number {
+    let count = 0;
+    for (const row of rows) {
+      if (userId && row.userId !== userId) continue;
+      if (!stale(row, now)) continue;
+      settle(row.id, 'failed', { error: 'Generation timed out.', now });
+      if (row.status === 'refunded') count += 1;
+    }
+    return count;
+  }
+
+  return { begin, settle, sweep, account: (userId: string) => accounts.get(userId), rows, byJob };
 }
 
 export type CreditLedger = ReturnType<typeof createLedger>;

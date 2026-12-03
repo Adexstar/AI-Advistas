@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { followGeneration, generationDone, rememberJob, rememberedJob, resumeBody } from './invokeGeneration';
+import { followGeneration, generationAttempt, generationDone, rememberJob, rememberedJob, resumeBody } from './invokeGeneration';
 
 describe('followGeneration', () => {
   it('keeps polling the same job id until the video is ready', async () => {
@@ -96,6 +96,36 @@ describe('followGeneration', () => {
     generationDone('editor:film');
     expect(rememberedJob('editor:film')).toBe('');
     expect(resumeBody('editor:film', { prompt: 'A shoe', scopeKey: 'editor:film' })).toMatchObject({ prompt: 'A shoe', scopeKey: 'editor:film' });
+  });
+
+  it('keeps one attempt key and mints a new scope after that attempt finishes', () => {
+    const first = generationAttempt('create-media:video');
+    expect(generationAttempt('create-media:video')).toEqual(first);
+    expect(first.scopeKey).toBe(first.idempotencyKey);
+    expect(first.scopeKey).not.toBe('create-media:video');
+    generationDone('create-media:video');
+    const next = generationAttempt('create-media:video');
+    expect(next.scopeKey).not.toBe(first.scopeKey);
+    expect(next.scopeKey.startsWith('create-media:video:')).toBe(true);
+    generationDone('create-media:video');
+  });
+
+  it('stops polling once a stuck row is refunded and names the credits', async () => {
+    let calls = 0;
+    const result = await followGeneration(async () => {
+      calls += 1;
+      if (calls === 1) return { data: { status: 'in_flight', creditsCharged: 20 }, error: null };
+      return { data: { status: 'refunded', code: 'refunded', creditsReturned: 20, error: 'old' }, error: null };
+    }, { prompt: 'A shoe', idempotencyKey: 'once', scopeKey: 'create-media:video' }, {
+      timeoutMs: 60_000,
+      gapMs: 1000,
+      now: () => 0,
+      sleep: async () => undefined,
+    });
+
+    expect(calls).toBe(2);
+    expect(result.pending).toBe(false);
+    expect(result.error).toBe('Generation failed. Your 20 credits were returned.');
   });
 
   it('stops when the ledger row is refunded', async () => {

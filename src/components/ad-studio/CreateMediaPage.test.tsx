@@ -8,13 +8,14 @@ import { MESSAGES } from '@/services/billing/lockedPlan';
 const planState = vi.hoisted(() => ({
   current: 'pro',
   balance: null as null | { spentMonth: number; monthlyAllowance: number; dailyCap: number; plan: string },
+  refresh: vi.fn(),
 }));
 const invokeGeneration = vi.hoisted(() => vi.fn());
 const generationDone = vi.hoisted(() => vi.fn());
 const remembered = vi.hoisted(() => ({ id: '' }));
 
 vi.mock('@/hooks/usePlan', () => ({
-  usePlan: () => ({ currentPlan: planState.current, loading: false, creditBalance: planState.balance, subscription: null }),
+  usePlan: () => ({ currentPlan: planState.current, loading: false, creditBalance: planState.balance, subscription: null, refresh: planState.refresh }),
 }));
 
 vi.mock('@/lib/adStudio/providers', () => ({
@@ -26,6 +27,7 @@ vi.mock('@/lib/adStudio/providers', () => ({
 vi.mock('@/services/billing/invokeGeneration', () => ({
   invokeGeneration,
   generationDone,
+  generationAttempt: (scope: string) => ({ idempotencyKey: `${scope}:key`, scopeKey: `${scope}:key` }),
   generationKey: (scope: string) => `${scope}:key`,
   generationRequestId: (data: { requestId?: string } | null) => data?.requestId || '',
   rememberedJob: () => remembered.id,
@@ -81,6 +83,7 @@ describe('Create image or video page', () => {
     remembered.id = '';
     invokeGeneration.mockReset();
     generationDone.mockReset();
+    planState.refresh.mockReset();
     invokeGeneration.mockResolvedValue({ data: { imageUrl: 'https://cdn.example/out.png', images: ['https://cdn.example/out.png'] }, error: null, pending: false });
   });
 
@@ -129,7 +132,7 @@ describe('Create image or video page', () => {
       height: 1350,
       textInImage: false,
       idempotencyKey: 'create-media:image:key',
-      scopeKey: 'create-media:image',
+      scopeKey: 'create-media:image:key',
     }), expect.anything());
     const body = invokeGeneration.mock.calls[0][1] as Record<string, unknown>;
     expect(body).not.toHaveProperty('references');
@@ -139,6 +142,22 @@ describe('Create image or video page', () => {
     expect(screen.getByRole('button', { name: 'Make another' })).toBeInTheDocument();
     expect(screen.queryByText(/Open in Visual Editor/i)).not.toBeInTheDocument();
   }, 30_000);
+
+  it('says the credits were returned and refreshes the balance', async () => {
+    invokeGeneration.mockResolvedValue({
+      data: { status: 'refunded', code: 'refunded', creditsReturned: 1 },
+      error: 'Generation failed. Your 1 credits were returned.',
+      pending: false,
+    });
+    renderPage();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Describe an image' }), { target: { value: 'A glass bottle' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Generation failed. Your 1 credits were returned.');
+    expect(planState.refresh).toHaveBeenCalled();
+    const body = invokeGeneration.mock.calls[0][1] as Record<string, unknown>;
+    expect(body.scopeKey).toBe('create-media:image:key');
+    expect(body.scopeKey).toBe(body.idempotencyKey);
+  });
 
   it('blocks a video that has no photo and no video', () => {
     renderPage();

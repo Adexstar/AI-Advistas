@@ -7,12 +7,13 @@ import { creditResetLabel } from '@/components/ad-studio/CreateMediaPage';
 const planState = vi.hoisted(() => ({
   current: 'pro',
   balance: { spentMonth: 48, monthlyAllowance: 2000, dailyCap: 400, plan: 'pro' } as null | { spentMonth: number; monthlyAllowance: number; dailyCap: number; plan: string },
+  refresh: vi.fn(),
 }));
 const invokeGeneration = vi.hoisted(() => vi.fn());
 const uploadAttachment = vi.hoisted(() => vi.fn());
 
 vi.mock('@/hooks/usePlan', () => ({
-  usePlan: () => ({ currentPlan: planState.current, loading: false, creditBalance: planState.balance, subscription: null }),
+  usePlan: () => ({ currentPlan: planState.current, loading: false, creditBalance: planState.balance, subscription: null, refresh: planState.refresh }),
 }));
 
 vi.mock('@/hooks/useAuth', () => ({
@@ -28,6 +29,7 @@ vi.mock('@/lib/adStudio/providers', () => ({
 vi.mock('@/services/billing/invokeGeneration', () => ({
   invokeGeneration,
   generationDone: vi.fn(),
+  generationAttempt: (scope: string) => ({ idempotencyKey: `${scope}:key`, scopeKey: `${scope}:key` }),
   generationKey: (scope: string) => `${scope}:key`,
   resumeBody: (_scope: string, fresh: Record<string, unknown>) => fresh,
   keepWatching: () => ({ continueWhile: () => true }),
@@ -64,6 +66,7 @@ describe('AI Studio dock', () => {
     planState.current = 'pro';
     planState.balance = { spentMonth: 48, monthlyAllowance: 2000, dailyCap: 400, plan: 'pro' };
     invokeGeneration.mockReset();
+    planState.refresh.mockReset();
     invokeGeneration.mockResolvedValue({ data: { imageUrl: 'https://cdn.example/out.png', images: ['https://cdn.example/out.png'] }, error: null, pending: false });
     uploadAttachment.mockReset();
     uploadAttachment.mockImplementation(async (_userId: string, file: File, kind: string) => ({
@@ -102,10 +105,25 @@ describe('AI Studio dock', () => {
       height: 1080,
     }), expect.anything());
     const body = invokeGeneration.mock.calls[0][1] as Record<string, unknown>;
+    expect(body.scopeKey).toBe(body.idempotencyKey);
+    expect(body.scopeKey).not.toBe('editor-image:A clean product still, even daylight, no text.:1');
     expect(body.references).toBeUndefined();
     expect(body.firstFrame).toBeUndefined();
     expect(body.videoUrl).toBeUndefined();
     expect(await screen.findByRole('button', { name: 'Add to canvas' })).toBeInTheDocument();
+  });
+
+  it('says the credits were returned and refreshes the balance', async () => {
+    invokeGeneration.mockResolvedValue({
+      data: { status: 'refunded', code: 'refunded', creditsReturned: 1 },
+      error: 'Generation failed. Your 1 credits were returned.',
+      pending: false,
+    });
+    renderDock();
+    fireEvent.click(screen.getByRole('button', { name: 'Studio product photo' }));
+    fireEvent.click(screen.getByTestId('studio-create'));
+    expect(await screen.findByTestId('studio-error')).toHaveTextContent('Generation failed. Your 1 credits were returned.');
+    expect(planState.refresh).toHaveBeenCalled();
   });
 
   it('blocks video until a reference is added, then prices Best at 720p', async () => {

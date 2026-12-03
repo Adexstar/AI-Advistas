@@ -7,9 +7,9 @@ import { cn } from '@/lib/utils';
 import { useProviders } from '@/lib/adStudio/providers';
 import { ACCEPT, checkFile, uploadAttachment } from '@/lib/adStudio/uploads';
 import { creditResetLabel, creditsFit, creditsMeterText } from '@/components/ad-studio/CreateMediaPage';
-import { generationDone, generationKey, invokeGeneration, keepWatching, resumeBody } from '@/services/billing/invokeGeneration';
+import { generationAttempt, generationDone, invokeGeneration, keepWatching, resumeBody } from '@/services/billing/invokeGeneration';
 import { BestLockNote, ProBadge, bestTierLocked, fallbackTier } from '@/components/billing/BestQualityLock';
-import { MESSAGES, planSlug, type Resolution, type Tier } from '@/services/billing/lockedPlan';
+import { MESSAGES, planSlug, shouldRefreshCredits, type Resolution, type Tier } from '@/services/billing/lockedPlan';
 import {
   COMPOSER_ASPECTS, COMPOSER_DURATIONS, QUALITY_COPY, QUALITY_TIERS, VIDEO_HINT,
   attachmentKind, canSendStudio, chipsFor, composerAspect, durationAvailable, generateLabel,
@@ -49,7 +49,7 @@ export const AIStudioDock: React.FC<{
   onClose,
 }) => {
   const { user } = useAuth();
-  const { currentPlan, creditBalance } = usePlan();
+  const { currentPlan, creditBalance, refresh } = usePlan();
   const plan = planSlug(currentPlan, true);
   const providers = useProviders();
   const [mode, setMode] = useState<StudioMode>('image');
@@ -233,12 +233,13 @@ export const AIStudioDock: React.FC<{
     const scope = mode === 'image'
       ? `editor-image:${prompt.slice(0, 40)}:1`
       : `editor-video:${prompt.slice(0, 40)}`;
+    const attempt = generationAttempt(scope);
     try {
       if (mode === 'image') {
         const { data, error: imageError, pending } = await invokeGeneration('generate-ad-image', resumeBody(scope, {
           ...studioImageBody(prompt, aspect),
-          idempotencyKey: generationKey(scope),
-          scopeKey: scope,
+          idempotencyKey: attempt.idempotencyKey,
+          scopeKey: attempt.scopeKey,
         }), keepWatching(scope, () => mounted.current, () => setStatus('Still rendering…')));
         if (pending) {
           setStatus('Still rendering…');
@@ -261,8 +262,8 @@ export const AIStudioDock: React.FC<{
             photos: hold.photos,
             videoUrl: hold.videoUrl,
           }),
-          idempotencyKey: generationKey(scope),
-          scopeKey: scope,
+          idempotencyKey: attempt.idempotencyKey,
+          scopeKey: attempt.scopeKey,
         }), keepWatching(scope, () => mounted.current, () => setStatus('Still rendering…')));
         if (pending) {
           setStatus('Still rendering…');
@@ -278,7 +279,9 @@ export const AIStudioDock: React.FC<{
     } catch (failure) {
       setStatus('');
       const message = failure instanceof Error ? failure.message : 'Create failed.';
-      setError(message === 'Failed to fetch' ? 'Create failed.' : message);
+      const shown = message === 'Failed to fetch' ? 'Create failed.' : message;
+      if (shouldRefreshCredits(null, shown)) refresh();
+      setError(shown);
     } finally {
       setBusy(false);
     }
