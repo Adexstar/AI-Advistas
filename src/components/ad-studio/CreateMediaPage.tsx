@@ -16,6 +16,7 @@ import { useProviders } from '@/lib/adStudio/providers';
 import {
   generationDone, generationKey, generationRequestId, invokeGeneration, keepWatching, rememberedJob, rememberJob,
 } from '@/services/billing/invokeGeneration';
+import { BestLockNote, ProBadge, bestTierLocked, fallbackTier } from '@/components/billing/BestQualityLock';
 import { MESSAGES, planSlug, type Resolution, type Tier } from '@/services/billing/lockedPlan';
 import {
   IMAGE_COUNT, IMAGE_RATIOS, IMAGE_SCOPE, IMAGE_SIZE_DETAIL, RESOLUTION_DETAIL, VIDEO_RATIOS, VIDEO_SCOPE, VIDEO_SIZE_DETAIL,
@@ -88,6 +89,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
   const [duration, setDuration] = useState(5);
   const [files, setFiles] = useState<LocalFile[]>([]);
   const [sheet, setSheet] = useState<SheetName>(null);
+  const [bestNote, setBestNote] = useState(false);
   const [busy, setBusy] = useState(false);
   const [phase, setPhase] = useState('');
   const [error, setError] = useState('');
@@ -138,6 +140,11 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [sheet]);
+
+  useEffect(() => {
+    const next = fallbackTier(plan, tier);
+    if (next !== tier) setTier(next);
+  }, [plan, tier]);
 
   const running = useRef(false);
 
@@ -496,21 +503,30 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
         ))}
       </OptionSheet>
 
-      <OptionSheet title="Quality" open={sheet === 'quality'} onClose={() => setSheet(null)}>
+      <OptionSheet title="Quality" open={sheet === 'quality'} onClose={() => { setBestNote(false); setSheet(null); }}>
         {TIERS.map((item) => {
-          const locked = tierLockMessage(plan, item);
+          const bestLocked = item === 'best' && bestTierLocked(plan);
+          const locked = bestLocked ? null : tierLockMessage(plan, item);
           return (
             <OptionRow
               key={item}
               title={item.charAt(0).toUpperCase() + item.slice(1)}
               detail={locked ?? tierCaption(plan, item, modeForLengths)}
-              selected={tier === item}
+              selected={!bestLocked && tier === item}
               disabled={!!locked}
-              icon={<span className={cn('grid h-11 w-11 shrink-0 place-items-center rounded-2xl text-white', locked ? 'bg-[#ddd4fb] text-[#6d5bd6]' : item === 'better' ? 'bg-[#5b45e0]' : 'bg-[#6d4aff]')}>{locked ? <Lock className="h-4 w-4" /> : null}</span>}
-              onClick={() => { setTier(item); setSheet(null); }}
+              dimmed={bestLocked}
+              badge={bestLocked ? <ProBadge tone="light" /> : undefined}
+              icon={<span className={cn('grid h-11 w-11 shrink-0 place-items-center rounded-2xl text-white', locked || bestLocked ? 'bg-[#ddd4fb] text-[#6d5bd6]' : item === 'better' ? 'bg-[#5b45e0]' : 'bg-[#6d4aff]')}>{locked || bestLocked ? <Lock className="h-4 w-4" /> : null}</span>}
+              onClick={() => {
+                if (bestLocked) { setBestNote(true); return; }
+                setBestNote(false);
+                setTier(item);
+                setSheet(null);
+              }}
             />
           );
         })}
+        {bestNote && <BestLockNote tone="light" />}
       </OptionSheet>
 
       <OptionSheet title="Length" open={sheet === 'length'} onClose={() => setSheet(null)}>
@@ -671,11 +687,13 @@ function OptionSheet({ title, open, onClose, children }: { title: string; open: 
   );
 }
 
-function OptionRow({ title, detail, selected, disabled, icon, onClick }: {
+function OptionRow({ title, detail, selected, disabled, dimmed, badge, icon, onClick }: {
   title: string;
   detail?: string;
   selected: boolean;
   disabled?: boolean;
+  dimmed?: boolean;
+  badge?: React.ReactNode;
   icon?: React.ReactNode;
   onClick: () => void;
 }) {
@@ -683,16 +701,20 @@ function OptionRow({ title, detail, selected, disabled, icon, onClick }: {
     <button
       type="button"
       disabled={disabled}
+      aria-disabled={dimmed || disabled || undefined}
       onClick={onClick}
       className={cn(
         'flex w-full items-center gap-3 rounded-2xl px-2 py-3 text-left',
         selected && 'bg-[#f4efff]',
-        disabled && 'opacity-70',
+        (disabled || dimmed) && 'opacity-60',
       )}
     >
       {icon}
       <span className="min-w-0 flex-1">
-        <span className="block text-[17px] font-medium text-neutral-950">{title}</span>
+        <span className="flex items-center gap-2">
+          <span className={cn('block text-[17px] font-medium', dimmed ? 'text-neutral-400' : 'text-neutral-950')}>{title}</span>
+          {badge}
+        </span>
         {detail && <span className="mt-0.5 block text-[13px] leading-snug text-neutral-500">{detail}</span>}
       </span>
       {selected && <Check className="h-5 w-5 shrink-0 text-[#5c45f5]" />}

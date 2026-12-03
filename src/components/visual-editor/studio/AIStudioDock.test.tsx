@@ -1,6 +1,7 @@
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { creditResetLabel } from '@/components/ad-studio/CreateMediaPage';
 
 const planState = vi.hoisted(() => ({
@@ -41,13 +42,15 @@ import { AIStudioDock } from './AIStudioDock';
 
 function renderDock() {
   return render(
-    <AIStudioDock
-      canvasWidth={1080}
-      canvasHeight={1080}
-      onAddImage={vi.fn()}
-      onAddVideo={vi.fn()}
-      onClose={vi.fn()}
-    />,
+    <MemoryRouter>
+      <AIStudioDock
+        canvasWidth={1080}
+        canvasHeight={1080}
+        onAddImage={vi.fn()}
+        onAddVideo={vi.fn()}
+        onClose={vi.fn()}
+      />
+    </MemoryRouter>,
   );
 }
 
@@ -148,6 +151,26 @@ describe('AI Studio dock', () => {
     expect(screen.queryByTestId('studio-reference')).not.toBeInTheDocument();
     expect(screen.getByTestId('studio-video-hint')).toBeInTheDocument();
     expect(screen.getByTestId('studio-create')).toBeDisabled();
+  });
+
+  it('locks Best on Free and Starter and keeps Good selected', async () => {
+    for (const plan of ['free', 'starter'] as const) {
+      planState.current = plan;
+      planState.balance = { spentMonth: 0, monthlyAllowance: plan === 'free' ? 100 : 500, dailyCap: 40, plan };
+      const view = renderDock();
+      await chooseVideo();
+      fireEvent.click(screen.getByTestId('studio-settings'));
+      const best = screen.getByRole('button', { name: /Best/ });
+      expect(best).toHaveAttribute('aria-disabled', 'true');
+      expect(best).toHaveTextContent('Pro');
+      expect(best).toHaveAttribute('aria-pressed', 'false');
+      fireEvent.click(best);
+      expect(screen.getByTestId('best-lock-note')).toHaveTextContent('Best is on Pro');
+      expect(screen.getByRole('link', { name: 'Upgrade' })).toHaveAttribute('href', '/billing');
+      expect(screen.getByRole('button', { name: /Good/ })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      view.unmount();
+    }
   });
 
   it('shows only aspect ratio while image settings are open', () => {

@@ -8,6 +8,7 @@ import { useProviders } from '@/lib/adStudio/providers';
 import { ACCEPT, checkFile, uploadAttachment } from '@/lib/adStudio/uploads';
 import { creditResetLabel, creditsFit, creditsMeterText } from '@/components/ad-studio/CreateMediaPage';
 import { generationDone, generationKey, invokeGeneration, keepWatching, resumeBody } from '@/services/billing/invokeGeneration';
+import { BestLockNote, ProBadge, bestTierLocked, fallbackTier } from '@/components/billing/BestQualityLock';
 import { MESSAGES, planSlug, type Resolution, type Tier } from '@/services/billing/lockedPlan';
 import {
   COMPOSER_ASPECTS, COMPOSER_DURATIONS, QUALITY_COPY, QUALITY_TIERS, VIDEO_HINT,
@@ -57,6 +58,7 @@ export const AIStudioDock: React.FC<{
   const [settings, setSettings] = useState<VideoSettings>(initialVideoSettings);
   const [references, setReferences] = useState<StudioReference[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [bestNote, setBestNote] = useState(false);
   const [modeMenu, setModeMenu] = useState(false);
   const [addMenu, setAddMenu] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -67,6 +69,11 @@ export const AIStudioDock: React.FC<{
   const videoRef = useRef<HTMLInputElement>(null);
   const mounted = useRef(true);
   useEffect(() => () => { mounted.current = false; }, []);
+
+  useEffect(() => {
+    const next = fallbackTier(plan, settings.tier);
+    if (next !== settings.tier) setSettings((current) => ({ ...current, tier: next }));
+  }, [plan, settings.tier]);
 
   useEffect(() => {
     try {
@@ -81,7 +88,8 @@ export const AIStudioDock: React.FC<{
 
   const hold = referenceHold(references);
   const kind = attachmentKind(hold.photos.length, Boolean(hold.videoUrl));
-  const legal = legalVideoSettings(plan, settings, kind === 'mixed' ? 'video' : kind);
+  const settledTier = fallbackTier(plan, settings.tier);
+  const legal = legalVideoSettings(plan, { ...settings, tier: settledTier }, kind === 'mixed' ? 'video' : kind);
   const quote = quoteStudio({
     plan,
     mode,
@@ -135,6 +143,11 @@ export const AIStudioDock: React.FC<{
   };
 
   const pickTier = (tier: Tier) => {
+    if (tier === 'best' && bestTierLocked(plan)) {
+      setBestNote(true);
+      return;
+    }
+    setBestNote(false);
     setSettings((current) => ({ ...current, tier, resolution: tier === 'best' ? '720p' : current.resolution }));
   };
 
@@ -415,26 +428,36 @@ export const AIStudioDock: React.FC<{
                 <p className="mb-2 px-0.5 text-[11px] font-semibold text-[#AAAAAA]">Quality</p>
                 <div className="mb-0.5 grid grid-cols-3 gap-2">
                   {QUALITY_TIERS.map((tier) => {
-                    const on = legal.tier === tier;
+                    const locked = tier === 'best' && bestTierLocked(plan);
+                    const on = !locked && legal.tier === tier;
                     return (
                       <button
                         key={tier}
                         type="button"
                         aria-pressed={on}
+                        aria-disabled={locked || undefined}
                         onClick={() => pickTier(tier)}
                         className={cn(
-                          'min-h-[86px] rounded-xl border border-transparent bg-[#242424] px-2 pb-2 pt-2.5 text-left',
+                          'relative min-h-[86px] rounded-xl border border-transparent bg-[#242424] px-2 pb-2 pt-2.5 text-left',
                           on && 'border-[#6E56F5] bg-[rgba(110,86,245,0.14)]',
                         )}
                       >
-                        <span className={cn('mb-2 grid h-7 w-7 place-items-center rounded-lg text-white', tierGradient(tier))}>
-                          <Sparkles className="h-3.5 w-3.5" />
+                        {locked && (
+                          <span className="absolute right-1.5 top-1.5">
+                            <ProBadge />
+                          </span>
+                        )}
+                        <span className={cn(locked && 'opacity-45')}>
+                          <span className={cn('mb-2 grid h-7 w-7 place-items-center rounded-lg text-white', tierGradient(tier))}>
+                            <Sparkles className="h-3.5 w-3.5" />
+                          </span>
+                          <span className="block text-[13px] font-semibold text-[#f4f4f4]">{QUALITY_COPY[tier].title}</span>
+                          <span className="mt-0.5 block text-[10.5px] leading-tight text-[#9a9aa3]">{QUALITY_COPY[tier].detail}</span>
                         </span>
-                        <span className="block text-[13px] font-semibold text-[#f4f4f4]">{QUALITY_COPY[tier].title}</span>
-                        <span className="mt-0.5 block text-[10.5px] leading-tight text-[#9a9aa3]">{QUALITY_COPY[tier].detail}</span>
                       </button>
                     );
                   })}
+                  {bestNote && bestTierLocked(plan) && <BestLockNote />}
                 </div>
                 <SheetLabel>Duration</SheetLabel>
                 <div className="flex flex-wrap gap-1.5">

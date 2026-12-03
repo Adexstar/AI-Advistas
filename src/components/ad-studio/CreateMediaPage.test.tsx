@@ -189,9 +189,14 @@ describe('Create image or video page', () => {
     renderPage();
     fireEvent.click(screen.getByRole('tab', { name: 'Video' }));
     fireEvent.click(screen.getByRole('button', { name: 'Quality' }));
-    expect(screen.getByRole('button', { name: /Best/ })).toBeDisabled();
+    const best = screen.getByRole('button', { name: /Best/ });
+    expect(best).toHaveAttribute('aria-disabled', 'true');
+    expect(best).toHaveTextContent('Pro');
+    fireEvent.click(best);
+    expect(screen.getByTestId('best-lock-note')).toHaveTextContent('Best is on Pro');
+    expect(screen.getByRole('link', { name: 'Upgrade' })).toHaveAttribute('href', '/billing');
+    expect(screen.getByRole('button', { name: 'Quality' })).toHaveTextContent('Good');
     expect(screen.getByRole('button', { name: /Better/ })).toBeDisabled();
-    expect(screen.getByText('Best is available on Pro.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close Quality' }));
     fireEvent.click(screen.getByRole('button', { name: 'Resolution' }));
     expect(screen.getByRole('button', { name: /720p/ })).toBeDisabled();
@@ -200,6 +205,21 @@ describe('Create image or video page', () => {
     expect(screen.getByRole('button', { name: '5s' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '8s' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '12s' })).not.toBeInTheDocument();
+  });
+
+  it('locks Best on Starter and still lets Better be chosen', () => {
+    planState.current = 'starter';
+    renderPage();
+    fireEvent.click(screen.getByRole('tab', { name: 'Video' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Quality' }));
+    const best = screen.getByRole('button', { name: /Best/ });
+    expect(best).toHaveAttribute('aria-disabled', 'true');
+    expect(best).toHaveTextContent('Pro');
+    fireEvent.click(best);
+    expect(screen.getByRole('button', { name: 'Quality' })).toHaveTextContent('Good');
+    expect(screen.getByRole('link', { name: 'Upgrade' })).toHaveAttribute('href', '/billing');
+    fireEvent.click(screen.getByRole('button', { name: /^Better/ }));
+    expect(screen.getByRole('button', { name: 'Quality' })).toHaveTextContent('Better');
   });
 
   it('hides the resolution choice on Best and keeps an illegal length visible', () => {
