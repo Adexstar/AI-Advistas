@@ -41,11 +41,57 @@ const PLAN_LIMITS: Record<PlanSlug, PlanLimits> = {
   },
 };
 
+export interface CreditBalance {
+  spentMonth: number;
+  monthlyAllowance: number;
+  dailyCap: number;
+  spentDay: number;
+  remainingDay: number;
+  remainingMonth: number;
+  plan: string;
+}
+
+interface CreditBalanceRpc {
+  spentMonth?: unknown;
+  monthlyAllowance?: unknown;
+  dailyCap?: unknown;
+  spentDay?: unknown;
+  remainingDay?: unknown;
+  remainingMonth?: unknown;
+  plan?: unknown;
+}
+
+function finiteNumber(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) return Number(value);
+  return null;
+}
+
+/** Maps `credit_balance()` onto the fields the meters read. Missing day fields fall back to the cap. */
+export function creditBalanceFromRpc(data: CreditBalanceRpc | null | undefined): CreditBalance | null {
+  const monthlyAllowance = finiteNumber(data?.monthlyAllowance);
+  if (monthlyAllowance == null) return null;
+  const spentMonth = finiteNumber(data?.spentMonth) ?? 0;
+  const dailyCap = finiteNumber(data?.dailyCap) ?? 0;
+  const spentDay = finiteNumber(data?.spentDay) ?? 0;
+  const remainingMonth = finiteNumber(data?.remainingMonth) ?? Math.max(0, monthlyAllowance - spentMonth);
+  const remainingDay = finiteNumber(data?.remainingDay) ?? Math.max(0, dailyCap - spentDay);
+  return {
+    spentMonth,
+    monthlyAllowance,
+    dailyCap,
+    spentDay,
+    remainingDay,
+    remainingMonth,
+    plan: typeof data?.plan === 'string' && data.plan ? data.plan : 'free',
+  };
+}
+
 export const usePlan = () => {
   const { user } = useAuth();
   const [subscription, setSubscription] = useState<Subscription | null>(null);
   const [usage, setUsage] = useState<Usage[]>([]);
-  const [creditBalance, setCreditBalance] = useState<{ spentMonth: number; monthlyAllowance: number; dailyCap: number; plan: string } | null>(null);
+  const [creditBalance, setCreditBalance] = useState<CreditBalance | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -104,14 +150,10 @@ export const usePlan = () => {
 
   const fetchCredits = async () => {
     try {
-      const { data, error } = await (supabase as unknown as { rpc: (fn: string) => Promise<{ data: { spentMonth?: number; monthlyAllowance?: number; dailyCap?: number; plan?: string } | null; error: { message: string } | null }> }).rpc('credit_balance');
-      if (error || !data || typeof data.monthlyAllowance !== 'number') return;
-      setCreditBalance({
-        spentMonth: Number(data.spentMonth) || 0,
-        monthlyAllowance: data.monthlyAllowance,
-        dailyCap: Number(data.dailyCap) || 0,
-        plan: data.plan || 'free',
-      });
+      const { data, error } = await (supabase as unknown as { rpc: (fn: string) => Promise<{ data: CreditBalanceRpc | null; error: { message: string } | null }> }).rpc('credit_balance');
+      if (error) return;
+      const next = creditBalanceFromRpc(data);
+      if (next) setCreditBalance(next);
     } catch {
       /* The meter keeps its previous numbers until the migration is applied. */
     }

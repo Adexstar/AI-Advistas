@@ -2,7 +2,7 @@ import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { creditResetLabel } from '@/components/ad-studio/CreateMediaPage';
+import { creditResetLabel, creditShortfallText, dailyResetLabel } from '@/components/ad-studio/CreateMediaPage';
 
 const planState = vi.hoisted(() => ({
   current: 'pro',
@@ -88,6 +88,8 @@ describe('AI Studio dock', () => {
     expect(screen.queryByTestId('studio-photo-input')).not.toBeInTheDocument();
     expect(screen.getByTestId('studio-create')).toHaveTextContent('Generate · 1 credit');
     expect(screen.getByTestId('studio-credits')).toHaveTextContent('2% used · Consumes 1%');
+    expect(screen.getByTestId('studio-daily-credits')).toHaveTextContent('400 of 400 left today');
+    expect(screen.getByTestId('studio-daily-reset')).toHaveTextContent(dailyResetLabel());
     expect(screen.getByText(creditResetLabel())).toBeInTheDocument();
     expect(dock.textContent?.toLowerCase()).not.toMatch(/kling|veo|runway|fal|endpoint|\bauto\b/);
   });
@@ -123,6 +125,73 @@ describe('AI Studio dock', () => {
     fireEvent.click(screen.getByTestId('studio-create'));
     expect(await screen.findByTestId('studio-error')).toHaveTextContent('Generation failed. Your 1 credits were returned.');
     expect(planState.refresh).toHaveBeenCalled();
+  });
+
+  it('refreshes the balance after a successful image and after a failure', async () => {
+    renderDock();
+    fireEvent.click(screen.getByRole('button', { name: 'Studio product photo' }));
+    fireEvent.click(screen.getByTestId('studio-create'));
+    expect(await screen.findByRole('button', { name: 'Add to canvas' })).toBeInTheDocument();
+    expect(planState.refresh).toHaveBeenCalled();
+
+    planState.refresh.mockClear();
+    invokeGeneration.mockResolvedValue({ data: null, error: 'Generation failed', pending: false });
+    fireEvent.click(screen.getByTestId('studio-create'));
+    expect(await screen.findByTestId('studio-error')).toHaveTextContent('Generation failed');
+    expect(planState.refresh).toHaveBeenCalled();
+  });
+
+  it('leaves the balance alone while an image is still rendering', async () => {
+    invokeGeneration.mockResolvedValue({ data: null, error: null, pending: true });
+    renderDock();
+    fireEvent.click(screen.getByRole('button', { name: 'Studio product photo' }));
+    fireEvent.click(screen.getByTestId('studio-create'));
+    expect(await screen.findByText('Still rendering…')).toBeInTheDocument();
+    expect(planState.refresh).not.toHaveBeenCalled();
+  });
+
+  it('blocks Generate when today is used up and links to billing', () => {
+    planState.current = 'free';
+    planState.balance = {
+      spentMonth: 40,
+      monthlyAllowance: 100,
+      dailyCap: 40,
+      spentDay: 40,
+      remainingDay: 0,
+      remainingMonth: 60,
+      plan: 'free',
+    };
+    renderDock();
+    fireEvent.click(screen.getByRole('button', { name: 'Studio product photo' }));
+    expect(screen.getByTestId('studio-daily-credits')).toHaveTextContent('0 of 40 left today');
+    expect(screen.getByTestId('studio-daily-reset')).toHaveTextContent(dailyResetLabel());
+    expect(screen.getByTestId('studio-create')).toBeDisabled();
+    const shortfall = screen.getByTestId('studio-credit-shortfall');
+    expect(shortfall).toHaveTextContent(creditShortfallText({ remainingMonth: 60, remainingDay: 0, dailyCap: 40 }));
+    expect(shortfall).toHaveTextContent("You've used today's 40 credits.");
+    expect(screen.getByRole('link', { name: 'Get more' })).toHaveAttribute('href', '/billing');
+    expect(invokeGeneration).not.toHaveBeenCalled();
+  });
+
+  it('blocks Generate for the month while today still has room', () => {
+    planState.balance = {
+      spentMonth: 2000,
+      monthlyAllowance: 2000,
+      dailyCap: 400,
+      spentDay: 0,
+      remainingDay: 400,
+      remainingMonth: 0,
+      plan: 'pro',
+    };
+    renderDock();
+    fireEvent.click(screen.getByRole('button', { name: 'Studio product photo' }));
+    expect(screen.getByTestId('studio-daily-credits')).toHaveTextContent('400 of 400 left today');
+    expect(screen.getByTestId('studio-create')).toBeDisabled();
+    const shortfall = screen.getByTestId('studio-credit-shortfall');
+    expect(shortfall).toHaveTextContent('Not enough credits this month.');
+    expect(shortfall).not.toHaveTextContent(/today/);
+    expect(screen.getByRole('link', { name: 'Get more' })).toHaveAttribute('href', '/billing');
+    expect(invokeGeneration).not.toHaveBeenCalled();
   });
 
   it('blocks video until a reference is added, then prices Best at 720p', async () => {
