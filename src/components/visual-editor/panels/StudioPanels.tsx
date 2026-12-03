@@ -7,6 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { loadLibraryTemplates } from '@/services/templates/publishLibrary';
 import { signedMediaUrl } from '@/lib/mediaUrl';
+import { checkUpload, uploadErrorMessage } from '@/lib/adStudio/uploads';
 import { useAuth } from '@/hooks/useAuth';
 import { toast } from '@/hooks/use-toast';
 import { usePlan } from '@/hooks/usePlan';
@@ -516,7 +517,6 @@ export const MediaPanel: React.FC<{ canvas: FabricCanvas | null; onChanged?: () 
   );
 };
 
-const MAX_UPLOAD_MB = 20;
 const readAsDataUrl = (file: File) => new Promise<string>((resolve, reject) => {
   const r = new FileReader();
   r.onload = () => resolve(String(r.result));
@@ -609,13 +609,15 @@ export const UploadsPanel: React.FC<{
     if (!files?.length) return;
     setBusy(true);
     let failed = 0;
+    let reason = '';
     try {
       for (const file of Array.from(files)) {
-        if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
-          toast({ title: `${file.name} is too large`, description: `Max ${MAX_UPLOAD_MB}MB per file.`, variant: 'destructive' });
+        const problem = checkUpload(file);
+        if (problem) {
+          toast({ title: file.name, description: problem, variant: 'destructive' });
           continue;
         }
-        const type = file.type.startsWith('image/') ? 'image' : file.type.startsWith('video/') ? 'video' : file.type.startsWith('audio/') ? 'audio' : 'document';
+        const type = file.type.startsWith('image/') ? 'image' : file.type.startsWith('video/') ? 'video' : 'audio';
         const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
         if (type === 'image') {
           const local = await readAsDataUrl(file);
@@ -637,11 +639,12 @@ export const UploadsPanel: React.FC<{
           setSession((s) => s.map((x) => (x.id === id ? { ...x, status: 'saved' } : x)));
         } catch (e) {
           failed++;
+          if (!reason) reason = uploadErrorMessage(e, file.name);
           setSession((s) => s.map((x) => (x.id === id ? { ...x, status: 'local' } : x)));
         }
       }
       qc.invalidateQueries({ queryKey: ['editor-media'] });
-      if (failed) toast({ title: 'Added to your design', description: `${failed} file(s) couldn’t be saved to your library — they’re still on the canvas.`, variant: 'destructive' });
+      if (failed) toast({ title: 'Added to your design', description: `${failed} file${failed === 1 ? '' : 's'} couldn’t be saved to your library — they’re still on the canvas.${reason ? ` ${reason}` : ''}`, variant: 'destructive' });
       else toast({ title: 'Added to your design', description: user ? 'Also saved to your camera roll.' : 'Sign in to keep uploads in your library.' });
     } finally {
       setBusy(false);

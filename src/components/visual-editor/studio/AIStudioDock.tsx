@@ -160,9 +160,11 @@ export const AIStudioDock: React.FC<{
     for (const file of picked) {
       const problem = checkFile(file, kind);
       if (problem) {
+        setError(problem);
         toast({ title: file.name, description: problem, variant: 'destructive' });
         continue;
       }
+      setError('');
       const id = crypto.randomUUID();
       const previewUrl = URL.createObjectURL(file);
       const incoming: StudioReference = { id, kind, name: file.name, previewUrl, url: '' };
@@ -184,9 +186,11 @@ export const AIStudioDock: React.FC<{
       } catch (failure) {
         if (!mounted.current) return;
         setReferences((current) => current.filter((item) => item.id !== id));
+        const message = failure instanceof Error && failure.message ? failure.message : 'Try again.';
+        setError(message);
         toast({
           title: `${file.name} was not uploaded`,
-          description: failure instanceof Error ? failure.message : 'Try again.',
+          description: message,
           variant: 'destructive',
         });
       }

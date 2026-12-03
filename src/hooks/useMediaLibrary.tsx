@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { signedMediaUrl } from '@/lib/mediaUrl';
+import { checkUpload, uploadErrorMessage } from '@/lib/adStudio/uploads';
 import { useAuth } from '@/hooks/useAuth';
 import { useToast } from '@/hooks/use-toast';
 
@@ -138,6 +139,8 @@ export const useUploadAssets = () => {
       if (!user) throw new Error('Not authenticated');
       const results: MediaAsset[] = [];
       for (const file of files) {
+        const problem = checkUpload(file);
+        if (problem) throw new Error(problem);
         const cleanName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
         const path = `${user.id}/${Date.now()}-${cleanName}`;
         const { error: upErr } = await supabase.storage.from(BUCKET).upload(path, file, {
@@ -145,8 +148,13 @@ export const useUploadAssets = () => {
           upsert: false,
           contentType: file.type,
         });
-        if (upErr) throw upErr;
-        const url = await signedMediaUrl(path, BUCKET);
+        if (upErr) throw new Error(uploadErrorMessage(upErr, file.name));
+        let url: string;
+        try {
+          url = await signedMediaUrl(path, BUCKET);
+        } catch (failure) {
+          throw new Error(uploadErrorMessage(failure, file.name));
+        }
         const type = detectType(file.type || '');
         const { data, error } = await supabase
           .from('media_assets')
@@ -174,7 +182,7 @@ export const useUploadAssets = () => {
       qc.invalidateQueries({ queryKey: ['media-assets'] });
       toast({ title: `Uploaded ${res.length} file${res.length === 1 ? '' : 's'}` });
     },
-    onError: (e: any) => toast({ title: 'Upload failed', description: e.message, variant: 'destructive' }),
+    onError: (e: unknown) => toast({ title: 'Upload failed', description: uploadErrorMessage(e), variant: 'destructive' }),
   });
 };
 

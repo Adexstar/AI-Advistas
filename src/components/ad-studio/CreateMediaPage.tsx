@@ -232,9 +232,11 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
       }
       const problem = checkFile(file, kind);
       if (problem) {
+        setError(problem);
         toast({ title: file.name, description: problem, variant: 'destructive' });
         continue;
       }
+      setError('');
       if (kind === 'image') imageSlots += 1;
       const id = crypto.randomUUID();
       const local = URL.createObjectURL(file);
@@ -249,7 +251,9 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
       } catch (failure) {
         if (mounted.current) {
           setFiles((current) => current.filter((item) => item.id !== id));
-          toast({ title: `${file.name} was not uploaded`, description: messageOf(failure, 'Try again.'), variant: 'destructive' });
+          const message = messageOf(failure, 'Try again.');
+          setError(message);
+          toast({ title: `${file.name} was not uploaded`, description: message, variant: 'destructive' });
         }
       } finally {
         URL.revokeObjectURL(local);

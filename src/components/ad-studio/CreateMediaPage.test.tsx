@@ -58,6 +58,7 @@ vi.mock('@/lib/adStudio/styleStore', () => ({
 }));
 
 import { CreateMediaPage, creditResetLabel, creditsFit, creditsMeterText } from './CreateMediaPage';
+import { uploadAttachment } from '@/lib/adStudio/uploads';
 import AdStudio from '@/pages/AdStudio';
 
 const PAGE_TITLE = 'Create an image or video';
@@ -246,6 +247,23 @@ describe('Create image or video page', () => {
     expect(screen.getByText(creditResetLabel())).toBeInTheDocument();
     fireEvent.change(screen.getByRole('textbox', { name: 'Describe an image' }), { target: { value: 'A glass bottle' } });
     expect(screen.getByRole('button', { name: 'Generate' })).toBeEnabled();
+  });
+
+  it('shows a storage failure and the size limit in the page alert', async () => {
+    vi.mocked(uploadAttachment).mockRejectedValueOnce(new Error("Uploads aren't set up yet"));
+    renderPage();
+    fireEvent.click(screen.getByRole('tab', { name: 'Video' }));
+    fireEvent.change(document.querySelector('[data-testid="media-photo"]') as HTMLInputElement, {
+      target: { files: [new File(['photo'], 'bottle.jpg', { type: 'image/jpeg' })] },
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent("Uploads aren't set up yet");
+
+    const huge = new File(['x'], 'huge.mp4', { type: 'video/mp4' });
+    Object.defineProperty(huge, 'size', { value: 51 * 1024 * 1024 });
+    fireEvent.change(document.querySelector('[data-testid="media-video"]') as HTMLInputElement, {
+      target: { files: [huge] },
+    });
+    expect(await screen.findByText('huge.mp4 is larger than 50 MB.')).toBeInTheDocument();
   });
 
   it('formats the credit reset from the next UTC month', () => {
