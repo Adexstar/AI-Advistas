@@ -2,7 +2,7 @@
 // (`enhance-prompt`, shot-list mode). With no key it returns a labelled
 // fallback so the flow still works end to end. Real failures are thrown.
 
-import { invokeGeneration } from '@/services/billing/invokeGeneration';
+import { attemptKeys, invokeGeneration } from '@/services/billing/invokeGeneration';
 import { parseShotPlan, splitDuration } from '@/components/visual-editor/studio/adVideoPlan';
 import { formatById } from './formats';
 import { MAX_SCENES, MIN_SCENES, arcFor, fallbackPlan, planFromShots, deriveProduct, findOffer, type PlanInput, type StudioPlan } from './plan';
@@ -39,7 +39,7 @@ export async function generatePlan(input: PlanInput, options: { textModel?: bool
   const references = input.imageUrls.filter((url) => url.startsWith('http')).slice(0, 4);
 
   const attempt = options.attempt || 1;
-  const scope = `ad-studio:${options.sessionId || 'plan'}:plan`;
+  const keys = attemptKeys(`ad-studio:${options.sessionId || 'plan'}:plan`, `a${attempt}`);
   const { data, error, pending } = await invokeGeneration('enhance-prompt', {
     format: 'shots',
     mode: 'video',
@@ -48,8 +48,8 @@ export async function generatePlan(input: PlanInput, options: { textModel?: bool
     duration,
     aspect: input.ratio,
     references,
-    idempotencyKey: `${scope}:a${attempt}`,
-    scopeKey: scope,
+    idempotencyKey: keys.idempotencyKey,
+    scopeKey: keys.scopeKey,
   });
 
   if (pending) {

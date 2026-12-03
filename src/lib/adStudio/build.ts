@@ -2,7 +2,7 @@
 // video formats (when a key exists), the design itself, and its saved record.
 // Anything that cannot run says what is missing instead of pretending.
 
-import { invokeGeneration } from '@/services/billing/invokeGeneration';
+import { attemptKeys, invokeGeneration } from '@/services/billing/invokeGeneration';
 import { MESSAGES, chargeablePhotos, legalVideoChoice, planSlug, type Resolution, type Tier } from '@/services/billing/lockedPlan';
 import { CreativeService, creativeDocument, withDesignMeta } from '@/services/creative/CreativeService';
 import { blankPlan, planToPrompt } from '@/components/visual-editor/studio/adVideoPlan';
@@ -106,8 +106,9 @@ async function generateSceneImages(ctx: BuildContext, plan: StudioPlan, notes: s
       scenes.push(scene);
       continue;
     }
-    const scopeKey = `ad-studio:${ctx.session.id}:image:${scene.id}`;
-    const idempotencyKey = `ad-studio:${ctx.session.id}:image:${scene.id}:a${attempt}`;
+    const minted = attemptKeys(`ad-studio:${ctx.session.id}:image:${scene.id}`, `a${attempt}`);
+    const scopeKey = minted.scopeKey;
+    const idempotencyKey = minted.idempotencyKey;
     const existing = jobFor(ctx.session, 'image', scene.id);
     const fresh = {
       prompt: scene.visual,
@@ -199,8 +200,9 @@ async function renderFilm(ctx: BuildContext, plan: StudioPlan, notes: string[], 
     })),
   });
   const attempt = ctx.session.creditAttempt || 1;
-  const scopeKey = `ad-studio:${ctx.session.id}:video`;
-  const idempotencyKey = `ad-studio:${ctx.session.id}:video:a${attempt}`;
+  const minted = attemptKeys(`ad-studio:${ctx.session.id}:video`, `a${attempt}`);
+  const scopeKey = minted.scopeKey;
+  const idempotencyKey = minted.idempotencyKey;
   const existing = jobFor(ctx.session, 'video');
   try {
     const filmJob = (): RenderJob => ({

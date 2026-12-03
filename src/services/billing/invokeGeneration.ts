@@ -4,6 +4,12 @@ import { refundNotice } from '@/services/billing/lockedPlan';
 
 const inflight = new Map<string, string>();
 
+/** One string for both ledger keys. The same `attempt` is the same hold. */
+export function attemptKeys(scope: string, attempt: string): { idempotencyKey: string; scopeKey: string } {
+  const key = `${scope}:${attempt}`;
+  return { idempotencyKey: key, scopeKey: key };
+}
+
 /**
  * One pair for a double-clicked scope. The same attempt reuses both keys.
  * A finished scope gets a new pair, so a previous success is not replayed.
@@ -11,14 +17,9 @@ const inflight = new Map<string, string>();
 export function generationAttempt(scope: string): { idempotencyKey: string; scopeKey: string } {
   const existing = inflight.get(scope);
   if (existing) return { idempotencyKey: existing, scopeKey: existing };
-  const key = `${scope}:${crypto.randomUUID()}`;
-  inflight.set(scope, key);
-  return { idempotencyKey: key, scopeKey: key };
-}
-
-/** One key for a double-clicked scope. A finished scope gets a new key next time. */
-export function generationKey(scope: string): string {
-  return generationAttempt(scope).idempotencyKey;
+  const { idempotencyKey } = attemptKeys(scope, crypto.randomUUID());
+  inflight.set(scope, idempotencyKey);
+  return { idempotencyKey, scopeKey: idempotencyKey };
 }
 
 const watchedJobs = new Map<string, string>();

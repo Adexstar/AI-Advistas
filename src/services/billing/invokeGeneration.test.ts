@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { followGeneration, generationAttempt, generationDone, rememberJob, rememberedJob, resumeBody } from './invokeGeneration';
+import { attemptKeys, followGeneration, generationAttempt, generationDone, rememberJob, rememberedJob, resumeBody } from './invokeGeneration';
 
 describe('followGeneration', () => {
   it('keeps polling the same job id until the video is ready', async () => {
@@ -96,6 +96,15 @@ describe('followGeneration', () => {
     generationDone('editor:film');
     expect(rememberedJob('editor:film')).toBe('');
     expect(resumeBody('editor:film', { prompt: 'A shoe', scopeKey: 'editor:film' })).toMatchObject({ prompt: 'A shoe', scopeKey: 'editor:film' });
+  });
+
+  it('uses the same string for a numbered attempt and a new string for the next one', () => {
+    expect(attemptKeys('ad-studio:s:video', 'a1')).toEqual({
+      idempotencyKey: 'ad-studio:s:video:a1',
+      scopeKey: 'ad-studio:s:video:a1',
+    });
+    expect(attemptKeys('ad-studio:s:video', 'a2').scopeKey).toBe('ad-studio:s:video:a2');
+    expect(attemptKeys('ad-studio:s:video', 'a2').scopeKey).not.toBe('ad-studio:s:video');
   });
 
   it('keeps one attempt key and mints a new scope after that attempt finishes', () => {

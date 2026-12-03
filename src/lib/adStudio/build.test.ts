@@ -6,7 +6,10 @@ import type { ProviderMap } from './providers';
 const save = vi.hoisted(() => vi.fn(async (_user: string, input: { status?: string }) => ({ id: 'design-1', status: input.status })));
 const invokeGeneration = vi.hoisted(() => vi.fn());
 
-vi.mock('@/services/billing/invokeGeneration', () => ({ invokeGeneration }));
+vi.mock('@/services/billing/invokeGeneration', async () => {
+  const actual = await vi.importActual<typeof import('@/services/billing/invokeGeneration')>('@/services/billing/invokeGeneration');
+  return { ...actual, invokeGeneration };
+});
 vi.mock('@/services/creative/CreativeService', async () => {
   const actual = await vi.importActual<typeof import('@/services/creative/CreativeService')>('@/services/creative/CreativeService');
   return { ...actual, CreativeService: { ...actual.CreativeService, save } };
@@ -70,10 +73,13 @@ describe('build stays unfinished while a job is still rendering', () => {
     expect(output.result).toBeNull();
     expect(output.renderJobs).toEqual([expect.objectContaining({
       kind: 'video',
-      scopeKey: 'ad-studio:sess-1:video',
+      scopeKey: 'ad-studio:sess-1:video:a1',
       idempotencyKey: 'ad-studio:sess-1:video:a1',
       requestId: 'job-9',
     })]);
+    const body = invokeGeneration.mock.calls[0][1] as Record<string, unknown>;
+    expect(body.scopeKey).toBe(body.idempotencyKey);
+    expect(body.scopeKey).not.toBe('ad-studio:sess-1:video');
     expect(save.mock.calls.map((call) => call[1].status)).toEqual(['draft']);
     expect(progress.labels).toContain('Still rendering…');
     expect(progress.labels).not.toContain('Done');
@@ -122,7 +128,7 @@ describe('build stays unfinished while a job is still rendering', () => {
     expect(invokeGeneration).toHaveBeenCalledTimes(1);
     expect(invokeGeneration.mock.calls[0][0]).toBe('generate-ad-image');
     expect(invokeGeneration.mock.calls[0][1]).toMatchObject({
-      scopeKey: 'ad-studio:sess-1:image:s1',
+      scopeKey: 'ad-studio:sess-1:image:s1:a1',
       idempotencyKey: 'ad-studio:sess-1:image:s1:a1',
     });
     expect(output.pending).toBe(true);
@@ -194,6 +200,47 @@ describe('build stays unfinished while a job is still rendering', () => {
     })).rejects.toThrow(/not configured/i);
     expect(invokeGeneration.mock.calls[0][0]).toBe('generate-ad-video');
     expect(save.mock.calls.map((call) => call[1].status)).toEqual(['draft']);
+  });
+
+  it('mints a new scope for the next attempt and reuses a stored attempt', async () => {
+    invokeGeneration.mockResolvedValue({ data: { requestId: 'job-2', pending: true }, error: null, pending: true });
+    const second = await buildAd({
+      userId: 'user-1',
+      session: blankSession({ id: 'sess-1', formatId: 'story', prompt: 'shoes', length: 5, creditAttempt: 2 }),
+      plan: plan([scene('s1', 'https://cdn.example/a.jpg')]),
+      brand: null,
+      providers,
+      billingPlan: 'pro',
+      onProgress: () => undefined,
+    });
+    expect(invokeGeneration.mock.calls[0][1]).toMatchObject({
+      scopeKey: 'ad-studio:sess-1:video:a2',
+      idempotencyKey: 'ad-studio:sess-1:video:a2',
+    });
+    expect(second.renderJobs[0].scopeKey).toBe(second.renderJobs[0].idempotencyKey);
+
+    invokeGeneration.mockClear();
+    invokeGeneration.mockResolvedValue({ data: { requestId: 'job-1', pending: true }, error: null, pending: true });
+    await buildAd({
+      userId: 'user-1',
+      session: blankSession({
+        id: 'sess-1',
+        formatId: 'story',
+        prompt: 'shoes',
+        length: 5,
+        creditAttempt: 9,
+        renderJobs: [{ kind: 'video', scopeKey: 'ad-studio:sess-1:video', idempotencyKey: 'ad-studio:sess-1:video:a1' }],
+      }),
+      plan: plan([scene('s1', 'https://cdn.example/a.jpg')]),
+      brand: null,
+      providers,
+      billingPlan: 'pro',
+      onProgress: () => undefined,
+    });
+    expect(invokeGeneration.mock.calls[0][1]).toMatchObject({
+      scopeKey: 'ad-studio:sess-1:video',
+      idempotencyKey: 'ad-studio:sess-1:video:a1',
+    });
   });
 });
 

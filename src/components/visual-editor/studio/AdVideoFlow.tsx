@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
-import { generationDone, generationKey, invokeGeneration, keepWatching, resumeBody } from '@/services/billing/invokeGeneration';
+import { generationAttempt, generationDone, invokeGeneration, keepWatching, resumeBody } from '@/services/billing/invokeGeneration';
 import { QualityChoice, videoCredits } from '@/components/billing/QualityChoice';
 import { usePlan } from '@/hooks/usePlan';
 import { chargeablePhotos, legalVideoChoice, planSlug, type Resolution, type Tier } from '@/services/billing/lockedPlan';
@@ -141,14 +141,15 @@ export const AdVideoFlow: React.FC<{
     setBusy('frame');
     const shot = plan.shots[index];
     const frameScope = `editor:${plan.id}:frame:${shot.id}`;
+    const frameAttempt = generationAttempt(frameScope);
     const { data, error: frameError, pending } = await invokeGeneration('generate-ad-image', resumeBody(frameScope, {
       prompt: shot.action,
       product: plan.productName || shot.action,
       width: 1024,
       height: plan.aspect === '16:9' ? 1024 : plan.aspect === '1:1' ? 1024 : 1280,
       count: 1,
-      idempotencyKey: generationKey(frameScope),
-      scopeKey: frameScope,
+      idempotencyKey: frameAttempt.idempotencyKey,
+      scopeKey: frameAttempt.scopeKey,
     }), keepWatching(frameScope, () => mounted.current, () => setShotNote((current) => ({ ...current, [shot.id]: 'Still rendering…' }))));
     if (pending) {
       setShotNote((current) => ({ ...current, [shot.id]: 'Still rendering…' }));
@@ -194,8 +195,10 @@ export const AdVideoFlow: React.FC<{
       const resolution = legal.resolution;
       if (plan.generateMode === 'one-shot') {
         const scope = `editor:${plan.id}:film`;
+        const attempt = generationAttempt(scope);
         const url = await renderClip(planToPrompt(plan), legal.duration, photos.firstFrame, photos.lastFrame, plan.audio, size, {
-          tier: legal.tier, resolution, references: photos.references, idempotencyKey: generationKey(scope), scopeKey: scope,
+          tier: legal.tier, resolution, references: photos.references,
+          idempotencyKey: attempt.idempotencyKey, scopeKey: attempt.scopeKey, watchScope: scope,
           onPending: () => setNotice('Still rendering…'),
           continueWhile: () => mounted.current,
         });
@@ -206,8 +209,10 @@ export const AdVideoFlow: React.FC<{
           const photo = https(shot.frameUrl) || https(plan.productImage);
           if (!photo) continue;
           const scope = `editor:${plan.id}:shot:${shot.id}`;
+          const attempt = generationAttempt(scope);
           const url = await renderClip(shotToPrompt(plan, shot), 5, photo, '', false, size, {
-            tier: legal.tier, resolution, idempotencyKey: generationKey(scope), scopeKey: scope,
+            tier: legal.tier, resolution,
+            idempotencyKey: attempt.idempotencyKey, scopeKey: attempt.scopeKey, watchScope: scope,
             onPending: () => setNotice('Still rendering…'),
             continueWhile: () => mounted.current,
           });
@@ -418,13 +423,13 @@ export async function renderClip(
   lastFrame: string,
   _audio: boolean,
   _size: { width: number; height: number },
-  spec: { tier?: AdPlan['quality']; resolution?: '480p' | '720p'; references?: string[]; idempotencyKey?: string; scopeKey?: string; onPending?: () => void; continueWhile?: () => boolean } = {},
+  spec: { tier?: AdPlan['quality']; resolution?: '480p' | '720p'; references?: string[]; idempotencyKey?: string; scopeKey?: string; watchScope?: string; onPending?: () => void; continueWhile?: () => boolean } = {},
 ): Promise<string> {
   const counted = chargeablePhotos({ references: spec.references, firstFrame, lastFrame });
   const media = counted.imageCount >= 2
     ? { references: counted.references }
     : { firstFrame: counted.first, lastFrame: counted.last };
-  const scope = spec.scopeKey || '';
+  const watch = spec.watchScope || '';
   const fresh = {
     prompt,
     product: prompt,
@@ -437,8 +442,8 @@ export async function renderClip(
   };
   const { data, error, pending } = await invokeGeneration(
     'generate-ad-video',
-    scope ? resumeBody(scope, fresh) : fresh,
-    scope && spec.continueWhile ? keepWatching(scope, spec.continueWhile, spec.onPending) : { onPending: () => spec.onPending?.() },
+    watch ? resumeBody(watch, fresh) : fresh,
+    watch && spec.continueWhile ? keepWatching(watch, spec.continueWhile, spec.onPending) : { onPending: () => spec.onPending?.() },
   );
   if (pending) {
     const still = new Error('Still rendering…');
