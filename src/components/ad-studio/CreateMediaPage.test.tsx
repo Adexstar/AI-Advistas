@@ -59,7 +59,7 @@ vi.mock('@/lib/adStudio/styleStore', () => ({
   StyleStore: { list: async () => [] },
 }));
 
-import { CreateMediaPage, creditResetLabel, creditsFit, creditsMeterText } from './CreateMediaPage';
+import { CreateMediaPage, creditResetLabel, creditShortfallText, creditsFit, creditsMeterText, dailyCreditsText, dailyResetLabel } from './CreateMediaPage';
 import { uploadAttachment } from '@/lib/adStudio/uploads';
 import AdStudio from '@/pages/AdStudio';
 
@@ -105,6 +105,8 @@ describe('Create image or video page', () => {
     expect(screen.getByRole('button', { name: 'Size' })).toHaveTextContent('4:5');
     expect(screen.getByRole('button', { name: 'Generate' })).toBeDisabled();
     expect(screen.getByTestId('media-credits')).toHaveTextContent('1% used · Consumes 1%');
+    expect(screen.getByTestId('media-daily-credits')).toHaveTextContent('400 of 400 left today');
+    expect(screen.getByTestId('media-daily-reset')).toHaveTextContent(dailyResetLabel());
     expect(screen.getByTestId('credit-meter')).toHaveAttribute('data-state', 'available');
     expect(screen.getByText(creditResetLabel())).toBeInTheDocument();
 
@@ -157,6 +159,30 @@ describe('Create image or video page', () => {
     const body = invokeGeneration.mock.calls[0][1] as Record<string, unknown>;
     expect(body.scopeKey).toBe('create-media:image:key');
     expect(body.scopeKey).toBe(body.idempotencyKey);
+  });
+
+  it('refreshes the balance after a finished generation', async () => {
+    renderPage();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Describe an image' }), { target: { value: 'A glass bottle' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
+    expect(await screen.findByRole('img', { name: 'Generated image' })).toBeInTheDocument();
+    expect(planState.refresh).toHaveBeenCalled();
+
+    planState.refresh.mockClear();
+    invokeGeneration.mockResolvedValue({ data: null, error: 'Generation failed', pending: false });
+    fireEvent.click(screen.getByRole('button', { name: 'Make another' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Generation failed');
+    expect(planState.refresh).toHaveBeenCalled();
+  });
+
+  it('leaves the balance alone while a generation is still rendering', async () => {
+    invokeGeneration.mockResolvedValue({ data: { requestId: 'job-1' }, error: null, pending: true });
+    renderPage();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Describe an image' }), { target: { value: 'A glass bottle' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
+    expect(await screen.findByText('Still rendering…')).toBeInTheDocument();
+    expect(planState.refresh).not.toHaveBeenCalled();
   });
 
   it('blocks a video that has no photo and no video', () => {
@@ -252,7 +278,9 @@ describe('Create image or video page', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Describe the video' }), { target: { value: 'A slow push in' } });
     expect(screen.getByRole('button', { name: 'Generate' })).toBeDisabled();
     expect(screen.getByTestId('credit-meter')).toHaveAttribute('data-state', 'blocked');
-    expect(screen.getByTestId('credit-shortfall')).toHaveTextContent('This task needs more AI allowance than you have left.');
+    expect(screen.getByTestId('media-daily-credits')).toHaveTextContent('100 of 100 left today');
+    expect(screen.getByTestId('credit-shortfall')).toHaveTextContent('Not enough credits this month.');
+    expect(screen.getByTestId('credit-shortfall')).not.toHaveTextContent(/today/);
     expect(screen.getByRole('link', { name: 'Get more AI' })).toHaveAttribute('href', '/billing');
     expect(invokeGeneration).not.toHaveBeenCalled();
   });
@@ -263,6 +291,7 @@ describe('Create image or video page', () => {
     expect(screen.getByTestId('media-credits')).toHaveTextContent('This uses 1');
     expect(screen.getByTestId('media-credits')).not.toHaveTextContent(/% used/);
     expect(screen.queryByTestId('credit-meter')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('media-daily-credits')).not.toBeInTheDocument();
     expect(screen.getByText(creditResetLabel())).toBeInTheDocument();
     fireEvent.change(screen.getByRole('textbox', { name: 'Describe an image' }), { target: { value: 'A glass bottle' } });
     expect(screen.getByRole('button', { name: 'Generate' })).toBeEnabled();
@@ -288,12 +317,53 @@ describe('Create image or video page', () => {
   it('formats the credit reset from the next UTC month', () => {
     expect(creditResetLabel(new Date('2026-11-30T23:30:00Z'))).toBe('Resets 1 Dec');
     expect(creditResetLabel(new Date('2026-12-01T00:00:00Z'))).toBe('Resets 1 Jan');
-    expect(creditsFit(20, 490, 500)).toBe(false);
+    expect(creditsFit(20, 10, 100)).toBe(false);
+    expect(creditsFit(20, 100, 8)).toBe(false);
     expect(creditsFit(20, 480, 500)).toBe(true);
     expect(creditsFit(1, 12, 2000)).toBe(true);
+    expect(creditsFit(0, 0, 0)).toBe(true);
     expect(creditsMeterText({ used: 12, allowance: 500, uses: 1 })).toBe('2% used · Consumes 1%');
     expect(creditsMeterText({ used: null, allowance: null, uses: 1 })).toBe('This uses 1');
     expect(creditsMeterText({ used: 12, allowance: 2000, uses: null })).toBe('1% used');
+  });
+
+  it('blocks Generate when today is used up and names the local reset', () => {
+    planState.current = 'free';
+    planState.balance = {
+      spentMonth: 40,
+      monthlyAllowance: 100,
+      dailyCap: 40,
+      spentDay: 40,
+      remainingDay: 0,
+      remainingMonth: 60,
+      plan: 'free',
+    };
+    renderPage();
+    expect(screen.getByTestId('media-daily-credits')).toHaveTextContent('0 of 40 left today');
+    expect(screen.getByTestId('media-daily-reset')).toHaveTextContent(dailyResetLabel());
+    fireEvent.change(screen.getByRole('textbox', { name: 'Describe an image' }), { target: { value: 'A glass bottle' } });
+    expect(screen.getByRole('button', { name: 'Generate' })).toBeDisabled();
+    expect(screen.getByTestId('credit-meter')).toHaveAttribute('data-state', 'blocked');
+    const shortfall = screen.getByTestId('credit-shortfall');
+    expect(shortfall).toHaveTextContent(creditShortfallText({ remainingMonth: 60, remainingDay: 0, dailyCap: 40 }));
+    expect(shortfall).toHaveTextContent("You've used today's 40 credits.");
+    expect(within(shortfall).getByRole('link', { name: 'Get more AI' })).toHaveAttribute('href', '/billing');
+    expect(invokeGeneration).not.toHaveBeenCalled();
+  });
+
+  it('describes the daily line, the local reset, and which cap is blocking', () => {
+    expect(dailyCreditsText(32, 40)).toBe('32 of 40 left today');
+    expect(dailyCreditsText(0, 23)).toBe('0 of 23 left today');
+    const now = new Date('2026-12-03T22:00:00Z');
+    const reset = new Date(Date.UTC(2026, 11, 4));
+    const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
+      .format(reset)
+      .replace(/[\u202f\u00a0]/g, ' ');
+    expect(dailyResetLabel(now)).toBe(`resets ${time}`);
+    expect(creditShortfallText({ remainingMonth: 60, remainingDay: 0, dailyCap: 40, now })).toBe(`You've used today's 40 credits. More at ${time}.`);
+    expect(creditShortfallText({ remainingMonth: 60, remainingDay: 8, dailyCap: 40, now })).toBe(`Only 8 of today's 40 credits are left. More at ${time}.`);
+    expect(creditShortfallText({ remainingMonth: 0, remainingDay: 0, dailyCap: 40, now })).toBe('Not enough credits this month.');
+    expect(creditShortfallText({ remainingMonth: 5, remainingDay: 40, dailyCap: 40, now })).toBe('Not enough credits this month.');
   });
 });
 

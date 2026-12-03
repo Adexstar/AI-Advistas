@@ -59,9 +59,9 @@ export function creditResetLabel(now = new Date()): string {
   return `Resets ${label}`;
 }
 
-/** True when this task's cost fits in the credits still left this month. */
-export function creditsFit(cost: number, used: number, allowance: number): boolean {
-  return cost <= Math.max(0, allowance - used);
+/** True when this task's cost fits in both the month and the day still left. */
+export function creditsFit(cost: number, remainingMonth: number, remainingDay: number): boolean {
+  return cost <= Math.min(Math.max(0, remainingMonth), Math.max(0, remainingDay));
 }
 
 export function creditsMeterText(input: { used: number | null; allowance: number | null; uses: number | null }): string {
@@ -78,6 +78,75 @@ export function creditsMeterText(input: { used: number | null; allowance: number
   if (input.used != null && input.allowance != null) parts.push(`${input.used} of ${input.allowance} credits used`);
   if (input.uses != null) parts.push(`This uses ${input.uses}`);
   return parts.join(' · ');
+}
+
+/** Short daily line, for example "32 of 40 left today". The cap comes from the balance. */
+export function dailyCreditsText(remainingDay: number, dailyCap: number): string {
+  return `${remainingDay} of ${dailyCap} left today`;
+}
+
+/**
+ * Next UTC midnight, written in the viewer's local time.
+ * A UTC+1 clock reads "resets 1:00 AM".
+ */
+export function dailyResetLabel(now = new Date()): string {
+  const reset = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+  const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
+    .format(reset)
+    .replace(/[\u202f\u00a0]/g, ' ');
+  return `resets ${time}`;
+}
+
+/** Daily when the day is the tighter limit, otherwise the month. */
+export function creditShortfallText(input: {
+  remainingMonth: number;
+  remainingDay: number;
+  dailyCap: number;
+  now?: Date;
+}): string {
+  const monthLeft = Math.max(0, input.remainingMonth);
+  const dayLeft = Math.max(0, input.remainingDay);
+  if (monthLeft <= dayLeft) return 'Not enough credits this month.';
+  const time = dailyResetLabel(input.now).replace(/^resets /, '');
+  if (dayLeft <= 0) return `You've used today's ${input.dailyCap} credits. More at ${time}.`;
+  return `Only ${dayLeft} of today's ${input.dailyCap} credits are left. More at ${time}.`;
+}
+
+export function creditMeter(balance: {
+  spentMonth?: number | null;
+  monthlyAllowance?: number | null;
+  dailyCap?: number | null;
+  spentDay?: number | null;
+  remainingDay?: number | null;
+  remainingMonth?: number | null;
+} | null | undefined): {
+  used: number;
+  allowance: number;
+  percent: number;
+  remainingMonth: number;
+  remainingDay: number;
+  dailyCap: number;
+} | null {
+  if (!balance) return null;
+  const { spentMonth: used, monthlyAllowance: allowance } = balance;
+  if (typeof used !== 'number' || !Number.isFinite(used) || typeof allowance !== 'number' || !Number.isFinite(allowance)) return null;
+  const dailyCap = typeof balance.dailyCap === 'number' && Number.isFinite(balance.dailyCap) ? balance.dailyCap : 0;
+  const remainingMonth = typeof balance.remainingMonth === 'number' && Number.isFinite(balance.remainingMonth)
+    ? Math.max(0, balance.remainingMonth)
+    : Math.max(0, allowance - used);
+  const remainingDay = typeof balance.remainingDay === 'number' && Number.isFinite(balance.remainingDay)
+    ? Math.max(0, balance.remainingDay)
+    : typeof balance.spentDay === 'number' && Number.isFinite(balance.spentDay)
+      ? Math.max(0, dailyCap - balance.spentDay)
+      : dailyCap;
+  return {
+    used,
+    allowance,
+    percent: allowance > 0 ? Math.min(100, (used / allowance) * 100) : 0,
+    remainingMonth,
+    remainingDay,
+    dailyCap,
+  };
 }
 
 export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
@@ -120,12 +189,12 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
   const quote = mode === 'image' ? imageQuote : videoQuote;
   const falReady = providers.data?.known ? providers.data.raw.fal === true : null;
   const prompt = mode === 'image' ? imagePrompt : videoPrompt;
-  const spent = creditBalance?.spentMonth;
-  const allowance = creditBalance?.monthlyAllowance;
-  const meter = typeof spent === 'number' && Number.isFinite(spent) && typeof allowance === 'number' && Number.isFinite(allowance)
-    ? { used: spent, allowance, percent: allowance > 0 ? Math.min(100, (spent / allowance) * 100) : 0 }
-    : null;
-  const overBudget = quote.ok && meter !== null && !creditsFit(quote.credits, meter.used, meter.allowance);
+  const meter = creditMeter(creditBalance);
+  const overBudget = quote.ok && meter !== null && !creditsFit(quote.credits, meter.remainingMonth, meter.remainingDay);
+  const dailyLine = meter ? dailyCreditsText(meter.remainingDay, meter.dailyCap) : '';
+  const shortfall = overBudget && meter
+    ? creditShortfallText({ remainingMonth: meter.remainingMonth, remainingDay: meter.remainingDay, dailyCap: meter.dailyCap })
+    : '';
   const ready = canGenerate({ prompt, uploading, quoteOk: quote.ok, falReady, busy }) && !overBudget;
   const showing = result?.mode === mode && !busy ? result : null;
   const showResolution = tier !== 'best';
@@ -185,6 +254,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
       generationDone(scope);
       setBusy(false);
       setPhase('');
+      refresh();
       if (outcome.error) {
         if (shouldRefreshCredits(outcome.data, outcome.error)) refresh();
         setError(outcome.error);
@@ -202,6 +272,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
       generationDone(scope);
       setBusy(false);
       setPhase('');
+      refresh();
       setError(messageOf(failure, 'Generation failed'));
     }
   };
@@ -678,11 +749,18 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
                   <p data-testid="media-credits">{meterText}</p>
                   <p className="shrink-0 text-right">{creditResetLabel()}</p>
                 </div>
+                {dailyLine && (
+                  <p data-testid="media-daily-credits" className="mt-1 text-[12px] leading-snug text-white/45">
+                    {dailyLine}
+                    <span className="text-white/30"> · </span>
+                    <span data-testid="media-daily-reset">{dailyResetLabel()}</span>
+                  </p>
+                )}
 
                 {note && <p data-testid="media-note" className="mt-3 text-[13px] leading-snug text-white/75">{note}</p>}
                 {overBudget && (
                   <div data-testid="credit-shortfall" className="mt-3 rounded-xl border border-white/10 bg-[#181822] px-4 py-3.5 text-center">
-                    <p className="text-[13px] leading-snug text-white/85">This task needs more AI allowance than you have left.</p>
+                    <p className="text-[13px] leading-snug text-white/85">{shortfall}</p>
                     <Link to="/billing" className="mt-1.5 inline-flex items-center justify-center gap-1.5 text-[14px] font-medium text-[#c4b5fd] underline underline-offset-2 hover:text-white">
                       <Crown className="h-4 w-4 text-amber-400" aria-hidden />
                       Get more AI

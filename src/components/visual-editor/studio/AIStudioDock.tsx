@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { ArrowUp, Download, Image as ImageIcon, Loader2, Plus, SlidersHorizontal, Sparkles, Video, X } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { usePlan } from '@/hooks/usePlan';
@@ -6,7 +7,7 @@ import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { useProviders } from '@/lib/adStudio/providers';
 import { ACCEPT, checkFile, uploadAttachment } from '@/lib/adStudio/uploads';
-import { creditResetLabel, creditsFit, creditsMeterText } from '@/components/ad-studio/CreateMediaPage';
+import { creditMeter, creditResetLabel, creditShortfallText, creditsFit, creditsMeterText, dailyCreditsText, dailyResetLabel } from '@/components/ad-studio/CreateMediaPage';
 import { generationAttempt, generationDone, invokeGeneration, keepWatching, resumeBody } from '@/services/billing/invokeGeneration';
 import { BestLockNote, ProBadge, bestTierLocked, fallbackTier } from '@/components/billing/BestQualityLock';
 import { MESSAGES, planSlug, shouldRefreshCredits, type Resolution, type Tier } from '@/services/billing/lockedPlan';
@@ -99,13 +100,13 @@ export const AIStudioDock: React.FC<{
     hasVideo: Boolean(hold.videoUrl),
   });
   const falReady = providers.data?.known ? providers.data.raw.fal === true : null;
-  const spent = creditBalance?.spentMonth;
-  const allowance = creditBalance?.monthlyAllowance;
-  const meter = typeof spent === 'number' && Number.isFinite(spent) && typeof allowance === 'number' && Number.isFinite(allowance)
-    ? { used: spent, allowance, percent: allowance > 0 ? Math.min(100, (spent / allowance) * 100) : 0 }
-    : null;
+  const meter = creditMeter(creditBalance);
   const credits = quoteCredits(quote);
-  const overBudget = credits != null && meter !== null && !creditsFit(credits, meter.used, meter.allowance);
+  const overBudget = credits != null && meter !== null && !creditsFit(credits, meter.remainingMonth, meter.remainingDay);
+  const dailyLine = meter ? dailyCreditsText(meter.remainingDay, meter.dailyCap) : '';
+  const shortfall = overBudget && meter
+    ? creditShortfallText({ remainingMonth: meter.remainingMonth, remainingDay: meter.remainingDay, dailyCap: meter.dailyCap })
+    : '';
   const hasReference = hold.photos.length > 0 || Boolean(hold.videoUrl);
   const ready = canSendStudio({
     mode,
@@ -275,11 +276,13 @@ export const AIStudioDock: React.FC<{
         setResults((current) => [{ id: crypto.randomUUID(), kind: 'video', url: data.videoUrl as string, prompt }, ...current]);
         setSettingsOpen(false);
       }
+      refresh();
       setStatus('');
     } catch (failure) {
       setStatus('');
       const message = failure instanceof Error ? failure.message : 'Create failed.';
       const shown = message === 'Failed to fetch' ? 'Create failed.' : message;
+      refresh();
       if (shouldRefreshCredits(null, shown)) refresh();
       setError(shown);
     } finally {
@@ -586,7 +589,19 @@ export const AIStudioDock: React.FC<{
           <p data-testid="studio-credits" className="text-[11px] font-medium leading-snug text-[#8a8f9a]">{meterText}</p>
           <p className="shrink-0 text-[11px] font-medium text-[#8a8f9a]">{creditResetLabel()}</p>
         </div>
-        {overBudget && <p className="mt-2 text-[11px] leading-snug text-[#d7d7dc]">This task needs more credits than you have left.</p>}
+        {dailyLine && (
+          <p data-testid="studio-daily-credits" className="mt-1 text-[11px] font-medium leading-snug text-[#8a8f9a]">
+            {dailyLine}
+            <span> · </span>
+            <span data-testid="studio-daily-reset">{dailyResetLabel()}</span>
+          </p>
+        )}
+        {overBudget && (
+          <p data-testid="studio-credit-shortfall" className="mt-2 text-[11px] leading-snug text-[#d7d7dc]">
+            {shortfall}{' '}
+            <Link to="/billing" className="font-semibold text-[#C8BEFF] underline">Get more</Link>
+          </p>
+        )}
         {status && <p className="mt-2 text-xs text-[#C8BEFF]" role="status">{status}</p>}
         {error && <p data-testid="studio-error" role="alert" className="mt-2 rounded-lg border border-[#6B3A3A] bg-[#2A1A1A] px-3 py-2 text-xs leading-snug text-[#F3C7C7]">{error}</p>}
       </div>
