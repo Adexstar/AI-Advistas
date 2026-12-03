@@ -4,7 +4,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { json } from "./guard.ts";
 import { chargeablePhotos, MESSAGES } from "./lockedPlan.ts";
-import { falImageBody, falVideoBody, queueUrl, readAsset } from "./falRequest.ts";
+import { falImageBody, falPollFailure, falStatusStep, falVideoBody, queueUrl, readAsset } from "./falRequest.ts";
 import { quoteOf, type BeginOk, type BeginResult } from "./creditLedger.ts";
 import { runCharged } from "./runCharged.ts";
 
@@ -88,30 +88,18 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
       if (error || !data) return { ok: false, code: "credits_unavailable", message: MESSAGES.creditsUnavailable };
       return data as BeginResult;
     },
-    attach: async (ledgerId, job) => {
-      const admin = service();
-      if (!admin) return;
-      await admin.rpc("settle_generation", {
-        p_user_id: userId,
-        p_ledger_id: ledgerId,
-        p_status: "pending",
-        p_provider_job_id: job.requestId,
-        p_status_url: job.statusUrl ?? null,
-        p_response_url: job.responseUrl ?? null,
-      });
-    },
-    settle: async (ledgerId, outcome, extra) => {
-      const admin = service();
-      if (!admin) return;
-      await admin.rpc("settle_generation", {
-        p_user_id: userId,
-        p_ledger_id: ledgerId,
-        p_status: outcome,
-        p_result: extra?.result ?? null,
-        p_actual_cost: extra?.actualCost ?? null,
-        p_error: extra?.error ?? null,
-      });
-    },
+    attach: (ledgerId, job) => requireSettle(userId, ledgerId, "pending", {
+      p_status: "pending",
+      p_provider_job_id: job.requestId,
+      p_status_url: job.statusUrl ?? null,
+      p_response_url: job.responseUrl ?? null,
+    }),
+    settle: (ledgerId, outcome, extra) => requireSettle(userId, ledgerId, outcome, {
+      p_status: outcome,
+      p_result: extra?.result ?? null,
+      p_actual_cost: extra?.actualCost ?? null,
+      p_error: extra?.error ?? null,
+    }),
     submit: async (gate) => {
       const key = falKey();
       if (!key || !gate.endpoint) throw new Error(MESSAGES.notConfigured);
@@ -153,10 +141,10 @@ async function pollFal(job: { requestId: string; statusUrl?: string; responseUrl
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 1200));
     const statusResponse = await fetch(job.statusUrl, { headers: { Authorization: `Key ${key}` } });
-    if (statusResponse.status >= 500) return { state: "failed" as const, error: "provider" };
-    const status = await statusResponse.json().catch(() => ({}));
-    if (status?.status === "FAILED") return { state: "failed" as const, error: "failed" };
-    if (status?.status === "COMPLETED") {
+    const status = statusResponse.status >= 400 ? {} : await statusResponse.json().catch(() => ({}));
+    const failure = falPollFailure(statusResponse.status, status);
+    if (failure) return failure;
+    if (falStatusStep(statusResponse.status, status) === "completed") {
       const resultResponse = await fetch(job.responseUrl || job.statusUrl.replace(/\/status$/, ""), { headers: { Authorization: `Key ${key}` } });
       if (!resultResponse.ok) return { state: "failed" as const, error: "no asset" };
       const payload = await resultResponse.json().catch(() => ({}));
@@ -170,6 +158,20 @@ async function pollFal(job: { requestId: string; statusUrl?: string; responseUrl
     }
   }
   return { state: "pending" as const };
+}
+
+async function requireSettle(userId: string, ledgerId: string, outcome: string, args: Record<string, unknown>): Promise<void> {
+  const admin = service();
+  const { data, error } = admin
+    ? await admin.rpc("settle_generation", { p_user_id: userId, p_ledger_id: ledgerId, ...args })
+    : { data: null, error: { message: "no service client" } };
+  const payload = data && typeof data === "object" ? data as { ok?: boolean; message?: string } : null;
+  if (!admin || error || !payload || payload.ok === false) {
+    const raw = error && typeof error === "object" && "message" in error ? (error as { message?: unknown }).message : "";
+    const message = (typeof raw === "string" && raw) || payload?.message || "settle_generation failed";
+    console.error("settle_generation failed", { ledgerId, outcome, message });
+    throw new Error(message);
+  }
 }
 
 export async function openAdCopy(userId: string, idempotencyKey: string): Promise<

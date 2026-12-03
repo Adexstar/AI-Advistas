@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Ban, Check, ChevronDown, Clock, CloudUpload, Crown, Image as ImageIcon, Images, Loader2, Palette, Plus, Sparkles, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { usePlan } from '@/hooks/usePlan';
+import { shouldRefreshCredits } from '@/services/billing/lockedPlan';
 import { toast } from '@/hooks/use-toast';
 import { isMobileBrowser } from '@/lib/mobileBrowser';
 import { stylesKey } from '@/components/ad-studio/StyleSheet';
@@ -14,7 +15,7 @@ import { ACCEPT, checkFile, uploadAttachment } from '@/lib/adStudio/uploads';
 import { downloadDataUrl } from '@/lib/adStudio/build';
 import { useProviders } from '@/lib/adStudio/providers';
 import {
-  generationDone, generationKey, generationRequestId, invokeGeneration, keepWatching, rememberedJob, rememberJob,
+  generationAttempt, generationDone, generationRequestId, invokeGeneration, keepWatching, rememberedJob, rememberJob,
 } from '@/services/billing/invokeGeneration';
 import { BestLockNote, ProBadge, bestTierLocked, fallbackTier } from '@/components/billing/BestQualityLock';
 import { MESSAGES, planSlug, type Resolution, type Tier } from '@/services/billing/lockedPlan';
@@ -80,7 +81,7 @@ export function creditsMeterText(input: { used: number | null; allowance: number
 }
 
 export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
-  const { currentPlan, creditBalance } = usePlan();
+  const { currentPlan, creditBalance, refresh } = usePlan();
   const plan = planSlug(currentPlan, true);
   const providers = useProviders();
   const saved = useQuery({ queryKey: stylesKey(userId), enabled: !!userId, queryFn: () => StyleStore.list(userId) });
@@ -185,6 +186,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
       setBusy(false);
       setPhase('');
       if (outcome.error) {
+        if (shouldRefreshCredits(outcome.data, outcome.error)) refresh();
         setError(outcome.error);
         return;
       }
@@ -215,7 +217,8 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
     const fresh = mode === 'image'
       ? imageRequest({ prompt: imagePrompt, style, ratio: imageRatio, quantity: count })
       : videoRequest({ prompt: videoPrompt, style: null, ratio: videoRatio, tier, resolution, duration, hold });
-    void run(mode, { ...fresh, idempotencyKey: generationKey(scope), scopeKey: scope });
+    const attempt = generationAttempt(scope);
+    void run(mode, { ...fresh, idempotencyKey: attempt.idempotencyKey, scopeKey: attempt.scopeKey });
   };
 
   const addFiles = async (kind: 'image' | 'video', picked: File[]) => {

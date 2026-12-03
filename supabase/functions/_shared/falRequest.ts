@@ -129,6 +129,26 @@ export function readAsset(payload: unknown): { videoUrl?: string; images?: strin
   return { videoUrl, images, actualCost: numericCost(data) };
 }
 
+/**
+ * A fal status response. 4xx and 5xx are terminal. COMPLETED and FAILED are
+ * terminal. Anything else is still running.
+ */
+export function falStatusStep(httpStatus: number, body: unknown): 'failed' | 'pending' | 'completed' {
+  if (httpStatus >= 400) return 'failed';
+  const status = body && typeof body === 'object' ? (body as { status?: unknown }).status : undefined;
+  if (status === 'FAILED') return 'failed';
+  if (status === 'COMPLETED') return 'completed';
+  return 'pending';
+}
+
+/** Terminal status polls become a failed provider result. Pending and completed return null. */
+export function falPollFailure(httpStatus: number, body: unknown): { state: 'failed'; error: string } | null {
+  if (falStatusStep(httpStatus, body) !== 'failed') return null;
+  if (httpStatus >= 500) return { state: 'failed', error: 'provider' };
+  if (httpStatus >= 400) return { state: 'failed', error: `provider ${httpStatus}` };
+  return { state: 'failed', error: 'failed' };
+}
+
 function numericCost(data: Record<string, unknown>): number | null {
   if (typeof data.cost === 'number') return data.cost;
   const billing = data.billing && typeof data.billing === 'object' ? data.billing as Record<string, unknown> : null;

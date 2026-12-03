@@ -1,15 +1,24 @@
 import { supabase } from '@/integrations/supabase/client';
-import { readEdgeError } from '@/services/edgeError';
+import { messageFromBody, readEdgePayload } from '@/services/edgeError';
+import { refundNotice } from '@/services/billing/lockedPlan';
 
 const inflight = new Map<string, string>();
 
-/** One key for a double-clicked scope. A finished scope gets a new key next time. */
-export function generationKey(scope: string): string {
+/**
+ * One pair for a double-clicked scope. The same attempt reuses both keys.
+ * A finished scope gets a new pair, so a previous success is not replayed.
+ */
+export function generationAttempt(scope: string): { idempotencyKey: string; scopeKey: string } {
   const existing = inflight.get(scope);
-  if (existing) return existing;
+  if (existing) return { idempotencyKey: existing, scopeKey: existing };
   const key = `${scope}:${crypto.randomUUID()}`;
   inflight.set(scope, key);
-  return key;
+  return { idempotencyKey: key, scopeKey: key };
+}
+
+/** One key for a double-clicked scope. A finished scope gets a new key next time. */
+export function generationKey(scope: string): string {
+  return generationAttempt(scope).idempotencyKey;
 }
 
 const watchedJobs = new Map<string, string>();
@@ -134,7 +143,9 @@ export async function invokeGeneration(
   return followGeneration(async (next) => {
     const { data, error } = await supabase.functions.invoke(name, { body: next });
     if (error) {
-      return { data: (data as Record<string, unknown> | null) ?? null, error: await readEdgeError(error, 'Generation failed') };
+      const payload = await readEdgePayload(error);
+      const record = payload ?? (data && typeof data === 'object' ? data as Record<string, unknown> : null);
+      return { data: record, error: refundText(record) || messageFromBody(record, 'Generation failed') };
     }
     return { data: (data as Record<string, unknown> | null) ?? null, error: null };
   }, body, options);
@@ -161,5 +172,13 @@ function isRefunded(data: Record<string, unknown> | null): boolean {
 }
 
 function failureText(data: Record<string, unknown> | null): string {
+  const notice = refundText(data);
+  if (notice) return notice;
   return typeof data?.error === 'string' && data.error ? data.error : 'The generation failed. Credits were returned.';
+}
+
+function refundText(data: Record<string, unknown> | null): string | null {
+  if (!data || typeof data.creditsReturned !== 'number' || !Number.isFinite(data.creditsReturned)) return null;
+  if (data.code !== 'refunded' && data.status !== 'refunded' && data.status !== 'failed') return null;
+  return refundNotice(data.creditsReturned);
 }
