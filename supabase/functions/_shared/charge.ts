@@ -4,7 +4,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { json } from "./guard.ts";
 import { chargeablePhotos, MESSAGES } from "./lockedPlan.ts";
-import { falImageBody, falPollFailure, falStatusStep, falVideoBody, queueUrl, readAsset } from "./falRequest.ts";
+import { ChargedError, falImageBody, falPollFailure, falRejectedSubmit, falStatusStep, falVideoBody, providerSnippet, queueUrl, readAsset } from "./falRequest.ts";
 import { quoteOf, type BeginOk, type BeginResult } from "./creditLedger.ts";
 import { runCharged } from "./runCharged.ts";
 
@@ -79,6 +79,12 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
 
   if (!pollId && !prompt) return json({ error: MESSAGES.prompt, creditsCharged: 0 }, 400);
 
+  const described = (data: BeginResult): BeginResult => {
+    if (!data.ok) return data;
+    const tier = data.tier !== undefined ? data.tier : request.job === "video" ? request.tier : null;
+    return { ...data, userId, job: request.job, tier };
+  };
+
   const result = await runCharged({
     key: falKey,
     begin: async () => {
@@ -86,7 +92,7 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
       if (!admin) return { ok: false, code: "credits_unavailable", message: MESSAGES.creditsUnavailable };
       const { data, error } = await admin.rpc("begin_generation", { p_user_id: userId, p_request: request });
       if (error || !data) return { ok: false, code: "credits_unavailable", message: MESSAGES.creditsUnavailable };
-      return data as BeginResult;
+      return described(data as BeginResult);
     },
     attach: (ledgerId, job) => requireSettle(userId, ledgerId, "pending", {
       p_status: "pending",
@@ -99,23 +105,33 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
       p_result: extra?.result ?? null,
       p_actual_cost: extra?.actualCost ?? null,
       p_error: extra?.error ?? null,
+      p_error_code: extra?.errorCode ?? null,
     }),
     submit: async (gate) => {
       const key = falKey();
-      if (!key || !gate.endpoint) throw new Error(MESSAGES.notConfigured);
+      if (!key || !gate.endpoint) throw new ChargedError(MESSAGES.notConfigured, "not_configured");
       const quote = quoteOf(gate);
       const input = kind === "video" && !textInImage
         ? falVideoBody(quote, { prompt, images, videoUrl: sourceVideo, speed: request.speed })
         : falImageBody(quote, { prompt, images, speed: request.speed === "balanced" ? "balanced" : "turbo" });
-      const response = await fetch(queueUrl(gate.endpoint).submit, {
-        method: "POST",
-        headers: { Authorization: `Key ${key}`, "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      });
-      if (!response.ok) throw new Error(`Generation failed (${response.status})`);
+      let response: Response;
+      try {
+        response = await fetch(queueUrl(gate.endpoint).submit, {
+          method: "POST",
+          headers: { Authorization: `Key ${key}`, "Content-Type": "application/json" },
+          body: JSON.stringify(input),
+        });
+      } catch (error) {
+        const raw = error instanceof Error ? error.message : "";
+        throw new ChargedError(providerSnippet(raw, prompt) || "network", "network");
+      }
+      if (!response.ok) {
+        const rejected = await falRejectedSubmit(response, prompt);
+        throw new ChargedError(rejected.message, rejected.errorCode);
+      }
       const payload = await response.json().catch(() => ({}));
       const requestId = typeof payload?.request_id === "string" ? payload.request_id : "";
-      if (!requestId) throw new Error("Generation did not start");
+      if (!requestId) throw new ChargedError("Generation did not start", "provider_error");
       return {
         requestId,
         statusUrl: typeof payload.status_url === "string" ? payload.status_url : queueUrl(gate.endpoint, requestId).status,
@@ -128,7 +144,7 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
       if (!admin) return null;
       const { data, error } = await admin.rpc("lookup_generation", { p_user_id: userId, p_provider_job_id: requestId });
       if (error || !data?.ok) return null;
-      return data as BeginOk;
+      return described(data as BeginOk) as BeginOk;
     },
   }, pollId || undefined);
 
@@ -137,19 +153,31 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
 
 async function pollFal(job: { requestId: string; statusUrl?: string; responseUrl?: string }, attempts: number) {
   const key = falKey();
-  if (!key || !job.statusUrl) return { state: "failed" as const, error: "no asset" };
+  if (!key || !job.statusUrl) return { state: "failed" as const, error: "no asset", errorCode: "no_asset" as const };
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 1200));
-    const statusResponse = await fetch(job.statusUrl, { headers: { Authorization: `Key ${key}` } });
+    let statusResponse: Response;
+    try {
+      statusResponse = await fetch(job.statusUrl, { headers: { Authorization: `Key ${key}` } });
+    } catch (error) {
+      const raw = error instanceof Error ? error.message : "";
+      throw new ChargedError(providerSnippet(raw) || "network", "network");
+    }
     const status = statusResponse.status >= 400 ? {} : await statusResponse.json().catch(() => ({}));
     const failure = falPollFailure(statusResponse.status, status);
     if (failure) return failure;
     if (falStatusStep(statusResponse.status, status) === "completed") {
-      const resultResponse = await fetch(job.responseUrl || job.statusUrl.replace(/\/status$/, ""), { headers: { Authorization: `Key ${key}` } });
-      if (!resultResponse.ok) return { state: "failed" as const, error: "no asset" };
+      let resultResponse: Response;
+      try {
+        resultResponse = await fetch(job.responseUrl || job.statusUrl.replace(/\/status$/, ""), { headers: { Authorization: `Key ${key}` } });
+      } catch (error) {
+        const raw = error instanceof Error ? error.message : "";
+        throw new ChargedError(providerSnippet(raw) || "network", "network");
+      }
+      if (!resultResponse.ok) return { state: "failed" as const, error: "no asset", errorCode: "no_asset" as const };
       const payload = await resultResponse.json().catch(() => ({}));
       const asset = readAsset(payload);
-      if (!asset.videoUrl && !asset.images?.length) return { state: "failed" as const, error: "no asset" };
+      if (!asset.videoUrl && !asset.images?.length) return { state: "failed" as const, error: "no asset", errorCode: "no_asset" as const };
       return {
         state: "success" as const,
         asset: { videoUrl: asset.videoUrl, imageUrl: asset.images?.[0], images: asset.images },

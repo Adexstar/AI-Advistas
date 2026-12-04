@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { createLedger } from '../../../supabase/functions/_shared/creditLedger.ts';
-import { falImageBody, falPollFailure, falStatusStep, falVideoBody } from '../../../supabase/functions/_shared/falRequest.ts';
+import { ChargedError, falImageBody, falPollFailure, falRejectedSubmit, falStatusStep, falVideoBody, providerSnippet } from '../../../supabase/functions/_shared/falRequest.ts';
 import { ENDPOINTS, FLUX_ENDPOINT, IDEOGRAM_ENDPOINT } from '../../../supabase/functions/_shared/falEndpoints.ts';
 import { chargeablePhotos, legalVideoChoice, planSlug, quoteImage, quoteVideo, refundNotice } from '../../../supabase/functions/_shared/lockedPlan.ts';
 import { runCharged } from '../../../supabase/functions/_shared/runCharged.ts';
@@ -278,10 +278,10 @@ describe('credit ledger', () => {
     expect(ledger.rows.find((row) => row.idempotencyKey === 'poll-throw')?.status).toBe('refunded');
     expect(ledger.account(user)?.spentMonth).toBe(0);
 
-    expect(falPollFailure(422, { status: 'IN_PROGRESS' })).toEqual({ state: 'failed', error: 'provider 422' });
+    expect(falPollFailure(422, { status: 'IN_PROGRESS' })).toEqual({ state: 'failed', error: 'provider 422', errorCode: 'submit_rejected' });
     expect(falStatusStep(200, { status: 'FAILED' })).toBe('failed');
-    expect(falPollFailure(200, { status: 'FAILED' })).toEqual({ state: 'failed', error: 'failed' });
-    expect(falPollFailure(503, {})).toEqual({ state: 'failed', error: 'provider' });
+    expect(falPollFailure(200, { status: 'FAILED' })).toEqual({ state: 'failed', error: 'failed', errorCode: 'provider_error' });
+    expect(falPollFailure(503, {})).toEqual({ state: 'failed', error: 'provider', errorCode: 'provider_error' });
     expect(falStatusStep(200, { status: 'IN_QUEUE' })).toBe('pending');
     const rejected = falPollFailure(422, { status: 'IN_PROGRESS' });
     const status = await runCharged({
@@ -359,7 +359,11 @@ describe('credit ledger', () => {
 
     expect(ledger.sweep(user, new Date('2026-12-03T12:04:00Z'))).toBe(0);
     expect(ledger.sweep(user, new Date('2026-12-03T12:05:00Z'))).toBe(1);
-    expect(ledger.rows.find((row) => row.idempotencyKey === 'bare')?.status).toBe('refunded');
+    const bareRow = ledger.rows.find((row) => row.idempotencyKey === 'bare');
+    expect(bareRow?.status).toBe('refunded');
+    expect(bareRow?.error).toBe('Generation timed out.');
+    expect(bareRow?.errorCode).toBe('timeout');
+    expect(bareRow?.settledAt).toEqual(new Date('2026-12-03T12:05:00Z'));
     expect(ledger.rows.find((row) => row.idempotencyKey === 'img')?.status).toBe('pending');
     expect(ledger.sweep(user, new Date('2026-12-03T12:10:00Z'))).toBe(1);
     expect(ledger.rows.find((row) => row.idempotencyKey === 'img')?.status).toBe('refunded');
@@ -368,9 +372,15 @@ describe('credit ledger', () => {
     expect(ledger.rows.find((row) => row.idempotencyKey === 'vid')?.status).toBe('refunded');
     const spent = ledger.account(user)?.spentMonth;
     expect(spent).toBe(0);
+    const timedOut = ledger.rows.find((row) => row.idempotencyKey === 'vid');
+    expect(timedOut?.errorCode).toBe('timeout');
+    expect(timedOut?.settledAt).toEqual(new Date('2026-12-03T12:30:00Z'));
     expect(ledger.sweep(user, new Date('2026-12-03T13:00:00Z'))).toBe(0);
-    ledger.settle(clip.ledgerId, 'failed', { error: 'again', now: new Date('2026-12-03T13:00:00Z') });
+    expect(ledger.rows.find((row) => row.idempotencyKey === 'vid')?.settledAt).toEqual(timedOut?.settledAt);
+    ledger.settle(clip.ledgerId, 'failed', { error: 'again', errorCode: 'provider_error', now: new Date('2026-12-03T13:00:00Z') });
     expect(ledger.account(user)?.spentMonth).toBe(spent);
+    expect(ledger.rows.find((row) => row.idempotencyKey === 'vid')?.error).toBe('Generation timed out.');
+    expect(ledger.rows.find((row) => row.idempotencyKey === 'vid')?.errorCode).toBe('timeout');
 
     const done = ledger.begin({ ...video(), idempotencyKey: 'done', scopeKey: 'create-media:video', now: opened });
     if (!done.ok) throw new Error('done');
@@ -433,5 +443,238 @@ describe('credit migration', () => {
     expect(lookup).not.toContain('STABLE');
     const balance = sweep.slice(sweep.indexOf('FUNCTION public.credit_balance'));
     expect(balance.indexOf('sweep_stale_generations(v_uid)')).toBeLessThan(balance.indexOf('FOR UPDATE'));
+  });
+
+  it('adds error_code and settled_at without a second settle_generation overload', () => {
+    const sql = readFileSync('supabase/migrations/20261204060658_generation_error_logging.sql', 'utf8');
+    expect(sql).toContain('ADD COLUMN IF NOT EXISTS error_code text');
+    expect(sql).toContain('ADD COLUMN IF NOT EXISTS settled_at timestamptz');
+    expect(sql).toContain('p_error_code text DEFAULT NULL');
+    expect(sql).toContain('DROP FUNCTION IF EXISTS private.settle_generation(uuid, uuid, text, text, jsonb, numeric, text, text, text)');
+    expect(sql).toContain('DROP FUNCTION IF EXISTS public.settle_generation(uuid, uuid, text, text, jsonb, numeric, text, text, text)');
+    expect(sql).toContain('REVOKE ALL ON FUNCTION private.settle_generation(uuid, uuid, text, text, jsonb, numeric, text, text, text, text) FROM PUBLIC, anon, authenticated');
+    expect(sql).toContain('REVOKE ALL ON FUNCTION public.settle_generation(uuid, uuid, text, text, jsonb, numeric, text, text, text, text) FROM PUBLIC, anon, authenticated');
+    expect(sql).toContain('GRANT EXECUTE ON FUNCTION public.settle_generation(uuid, uuid, text, text, jsonb, numeric, text, text, text, text) TO service_role');
+    expect(sql).toContain("'timeout'");
+    expect(sql).toContain('error_code = p_error_code');
+    expect(sql).toContain('settled_at = now()');
+    expect(sql).toContain("CASE WHEN v_row.status = 'success' THEN settled_at ELSE now() END");
+    const pending = sql.slice(sql.indexOf("p_status = 'pending'"), sql.indexOf("p_status = 'success'"));
+    expect(pending).not.toContain('settled_at');
+    expect(pending).not.toContain('error_code');
+    const sweep = sql.slice(sql.indexOf('FUNCTION private.sweep_stale_generations'));
+    expect(sweep).toContain("'Generation timed out.'");
+    expect(sweep).toContain("'timeout'");
+    expect(sweep).toContain("interval '5 minutes'");
+    expect(sweep).toContain("interval '10 minutes'");
+    expect(sweep).toContain("interval '30 minutes'");
+    for (const file of ['generate-ad-image/index.ts', 'generate-ad-video/index.ts', 'generate-ideogram/index.ts']) {
+      const source = readFileSync(`supabase/functions/${file}`, 'utf8');
+      expect(source).toContain('console.error');
+      expect(source).not.toContain('console.error(error');
+      expect(source).not.toContain('FAL_KEY');
+    }
+    expect(readFileSync('src/integrations/supabase/types.ts', 'utf8')).toContain('p_error_code?: string');
+    expect(readFileSync('supabase/functions/_shared/charge.ts', 'utf8')).toContain('p_error_code: extra?.errorCode');
+  });
+});
+
+describe('generation error codes', () => {
+  const prompt = 'UNIQUE-PROMPT-7b shoes on marble';
+
+  function attempt(ledger: ReturnType<typeof createLedger>, key: string, over: Record<string, unknown> = {}) {
+    return {
+      key: () => 'present',
+      begin: () => ledger.begin({ ...video(), idempotencyKey: key }),
+      attach: (id: string, job: { requestId: string }) => { ledger.settle(id, 'pending', { providerJobId: job.requestId }); },
+      settle: (id: string, outcome: 'success' | 'failed', extra?: { result?: unknown; actualCost?: number | null; error?: string | null; errorCode?: string | null }) => {
+        ledger.settle(id, outcome, extra);
+      },
+      submit: async () => ({ requestId: `job-${key}` }),
+      poll: async () => ({ state: 'success' as const, asset: { videoUrl: 'https://cdn.example/v.mp4' } }),
+      find: () => null,
+      ...over,
+    };
+  }
+
+  it('stores a code for every failure, refunds once, and keeps the prompt and urls out of the snippet and the log', async () => {
+    const ledger = createLedger();
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((line?: unknown) => {
+      logs.push(String(line));
+    });
+    const body = `https://fal.media/files/signed.png?token=SECRET&prompt=${encodeURIComponent(prompt)} ${prompt} Authorization: Key fal_live_abcdefghijklmnopqrstuvwxyz moderation blocked ${'x'.repeat(400)}`;
+    const rejected = await falRejectedSubmit(new Response(body, { status: 422 }), prompt);
+    expect(rejected.errorCode).toBe('submit_rejected');
+    const snippet = rejected.message.slice('Generation failed (422): '.length);
+    expect(snippet.length).toBeLessThanOrEqual(300);
+    expect(snippet.length).toBe(300);
+    expect(rejected.message).toContain('moderation blocked');
+    expect(snippet).not.toContain(prompt);
+    expect(snippet).not.toMatch(/https?:\/\//);
+    expect(snippet).not.toContain('SECRET');
+    expect(snippet).not.toContain('fal_live_');
+    expect(await falRejectedSubmit(new Response('', { status: 422 }), prompt)).toMatchObject({
+      message: 'Generation failed (422)',
+      errorCode: 'submit_rejected',
+    });
+    expect((await falRejectedSubmit(new Response(`https://cdn.example/a.png?sig=${prompt}`, { status: 400 }), prompt)).message).toBe('Generation failed (400)');
+
+    const submitted = await runCharged(attempt(ledger, 'reject', {
+      submit: async () => { throw new ChargedError(rejected.message, rejected.errorCode); },
+    }));
+    expect(submitted.http).toBe(502);
+    expect(submitted.body.code).toBe('refunded');
+    expect(submitted.body).not.toHaveProperty('errorCode');
+    expect(JSON.stringify(submitted.body)).not.toContain(prompt);
+    expect(JSON.stringify(submitted.body)).not.toContain('submit_rejected');
+    expect(JSON.stringify(submitted.body)).not.toContain('https://');
+    const rejectedRow = ledger.rows.find((row) => row.idempotencyKey === 'reject');
+    expect(rejectedRow?.status).toBe('refunded');
+    expect(rejectedRow?.errorCode).toBe('submit_rejected');
+    expect(rejectedRow?.error).toBe(rejected.message);
+    expect(rejectedRow?.settledAt).toBeInstanceOf(Date);
+    const settledAt = rejectedRow?.settledAt;
+    expect(ledger.account(user)?.spentMonth).toBe(0);
+    ledger.settle(rejectedRow!.id, 'failed', { error: 'again', errorCode: 'provider_error' });
+    expect(rejectedRow?.errorCode).toBe('submit_rejected');
+    expect(rejectedRow?.error).toBe(rejected.message);
+    expect(rejectedRow?.settledAt).toEqual(settledAt);
+    expect(ledger.account(user)?.spentMonth).toBe(0);
+
+    const logged = logs.map((line) => JSON.parse(line)).find((item) => item.evt === 'generation');
+    expect(logged).toMatchObject({
+      evt: 'generation',
+      ledgerId: rejectedRow?.id,
+      userId: user,
+      job: 'video',
+      tier: 'good',
+      status: 'failed',
+      errorCode: 'submit_rejected',
+    });
+    expect(typeof logged.ms).toBe('number');
+    expect(JSON.stringify(logs)).not.toContain(prompt);
+    expect(JSON.stringify(logs)).not.toContain('https://');
+    expect(JSON.stringify(logs)).not.toContain('fal_live_');
+    expect(JSON.stringify(logs)).not.toContain('SECRET');
+
+    for (const [status, code] of [[401, 'provider_auth'], [403, 'provider_auth'], [429, 'rate_limited'], [500, 'provider_error'], [404, 'submit_rejected']] as const) {
+      const failure = await falRejectedSubmit(new Response('nope', { status }), prompt);
+      expect(failure).toMatchObject({ errorCode: code, message: `Generation failed (${status}): nope` });
+      await runCharged(attempt(ledger, `http-${status}`, {
+        submit: async () => { throw new ChargedError(failure.message, failure.errorCode); },
+      }));
+      expect(ledger.rows.find((row) => row.idempotencyKey === `http-${status}`)).toMatchObject({
+        status: 'refunded',
+        errorCode: code,
+        error: failure.message,
+      });
+    }
+
+    expect(falPollFailure(401, {})).toEqual({ state: 'failed', error: 'provider 401', errorCode: 'provider_auth' });
+    expect(falPollFailure(429, {})).toEqual({ state: 'failed', error: 'provider 429', errorCode: 'rate_limited' });
+    expect(falPollFailure(404, {})).toEqual({ state: 'failed', error: 'provider 404', errorCode: 'submit_rejected' });
+    const polls = [
+      falPollFailure(404, {}),
+      falPollFailure(401, {}),
+      falPollFailure(429, {}),
+      falPollFailure(503, {}),
+      falPollFailure(200, { status: 'FAILED' }),
+      { state: 'failed' as const, error: 'no asset', errorCode: 'no_asset' as const },
+    ];
+    for (const sample of polls) {
+      if (!sample) throw new Error('poll');
+      const key = `poll-${sample.errorCode}-${sample.error}`;
+      await runCharged(attempt(ledger, key, { poll: async () => sample }));
+      expect(ledger.rows.find((row) => row.idempotencyKey === key)).toMatchObject({
+        status: 'refunded',
+        error: sample.error,
+        errorCode: sample.errorCode,
+      });
+    }
+
+    await runCharged(attempt(ledger, 'network', {
+      submit: async () => { throw new TypeError(`fetch failed https://queue.fal.run/fal-ai/flux/schnell?token=SECRET&prompt=${encodeURIComponent(prompt)}`); },
+    }));
+    const network = ledger.rows.find((row) => row.idempotencyKey === 'network');
+    expect(network?.errorCode).toBe('network');
+    expect(network?.status).toBe('refunded');
+    expect(network?.error).not.toMatch(/https?:\/\//);
+    expect(network?.error).not.toContain('SECRET');
+    expect(network?.error).not.toContain(prompt);
+    expect(network?.error).not.toContain('UNIQUE-PROMPT');
+
+    const opened = ledger.begin({ ...video(), idempotencyKey: 'missing-key' });
+    if (!opened.ok) throw new Error('hold');
+    ledger.settle(opened.ledgerId, 'pending', { providerJobId: 'job-missing' });
+    const missing = await runCharged({
+      ...attempt(ledger, 'missing-key'),
+      key: () => null,
+      find: () => {
+        const replay = ledger.begin({ ...video(), idempotencyKey: 'missing-key' });
+        return replay.ok ? replay : null;
+      },
+    }, 'job-missing');
+    expect(missing.http).toBe(503);
+    expect(missing.providerCalls).toBe(0);
+    expect(missing.body).not.toHaveProperty('errorCode');
+    expect(JSON.stringify(missing.body)).not.toContain('not_configured');
+    expect(ledger.rows.find((row) => row.idempotencyKey === 'missing-key')).toMatchObject({
+      status: 'refunded',
+      errorCode: 'not_configured',
+    });
+    expect(ledger.account(user)?.spentMonth).toBe(0);
+    spy.mockRestore();
+  });
+
+  it('sets settled_at once on success and does not throw when logging fails', async () => {
+    const ledger = createLedger();
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((line?: unknown) => {
+      logs.push(String(line));
+    });
+    const pending = await runCharged(attempt(ledger, 'still-open', {
+      poll: async () => ({ state: 'pending' as const }),
+    }));
+    expect(pending.body.status).toBe('pending');
+    expect(ledger.rows.find((row) => row.idempotencyKey === 'still-open')).toMatchObject({
+      status: 'pending',
+      errorCode: null,
+      settledAt: null,
+    });
+    expect(logs.some((line) => line.includes('"evt":"generation"'))).toBe(false);
+
+    const done = await runCharged(attempt(ledger, 'done'));
+    expect(done.http).toBe(200);
+    const row = ledger.rows.find((item) => item.idempotencyKey === 'done');
+    expect(row?.status).toBe('success');
+    expect(row?.errorCode).toBeNull();
+    expect(row?.settledAt).toBeInstanceOf(Date);
+    const firstSettled = row?.settledAt;
+    ledger.settle(row!.id, 'success', { now: new Date('2026-12-05T00:00:00Z'), errorCode: 'provider_error' });
+    expect(row?.settledAt).toEqual(firstSettled);
+    expect(row?.errorCode).toBeNull();
+    expect(ledger.account(user)?.spentMonth).toBe(40);
+    const successLog = logs.map((line) => JSON.parse(line)).find((item) => item.status === 'success');
+    expect(successLog).toMatchObject({ evt: 'generation', errorCode: null, job: 'video', tier: 'good', userId: user });
+    spy.mockRestore();
+
+    const quiet = createLedger();
+    const broken = vi.spyOn(console, 'log').mockImplementation(() => { throw new Error('log broke'); });
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => { throw new Error('error broke'); });
+    const settled = await runCharged(attempt(quiet, 'quiet'));
+    expect(settled.http).toBe(200);
+    expect(quiet.rows[0].status).toBe('success');
+    const failedSettle = await runCharged(attempt(quiet, 'rpc', {
+      settle: async () => { throw new Error('rpc down'); },
+      submit: async () => { throw new Error('down'); },
+    }));
+    expect(failedSettle.http).toBe(500);
+    expect(failedSettle.body.code).toBe('settle_failed');
+    expect(failedSettle.body).not.toHaveProperty('errorCode');
+    expect(JSON.stringify(failedSettle.body)).not.toContain('rpc down');
+    expect(quiet.rows.find((item) => item.idempotencyKey === 'rpc')?.status).toBe('pending');
+    broken.mockRestore();
+    errorSpy.mockRestore();
   });
 });

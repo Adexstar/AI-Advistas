@@ -141,12 +141,90 @@ export function falStatusStep(httpStatus: number, body: unknown): 'failed' | 'pe
   return 'pending';
 }
 
+export const GENERATION_ERROR_CODES = [
+  'submit_rejected',
+  'provider_auth',
+  'rate_limited',
+  'provider_error',
+  'no_asset',
+  'timeout',
+  'network',
+  'settle_failed',
+  'not_configured',
+] as const;
+
+export type GenerationErrorCode = typeof GENERATION_ERROR_CODES[number];
+
+/** Thrown by the provider call. The code stays on the server. */
+export class ChargedError extends Error {
+  errorCode: GenerationErrorCode;
+
+  constructor(message: string, errorCode: GenerationErrorCode) {
+    super(message);
+    this.name = 'ChargedError';
+    this.errorCode = errorCode;
+  }
+}
+
+/**
+ * 401 and 403 are an auth failure. 429 is rate limiting. Other 4xx,
+ * including moderation and validation, were rejected. 5xx is the provider.
+ */
+export function httpErrorCode(status: number): GenerationErrorCode {
+  if (status === 401 || status === 403) return 'provider_auth';
+  if (status === 429) return 'rate_limited';
+  if (status >= 500) return 'provider_error';
+  return 'submit_rejected';
+}
+
+const URL_PATTERN = /\b(?:https?:\/\/|www\.)[^\s"'<>]+/gi;
+const SECRET_PATTERN = /\b(?:bearer|api[_-]?key|authorization)\b\s*[:=]?\s*(?:key\s+)?[A-Za-z0-9_\-.]{8,}/gi;
+const KEY_PREFIX_PATTERN = /\bkey\s+[A-Za-z0-9_\-.]{12,}/gi;
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * At most 300 characters of a provider body. URLs, keys, and the prompt
+ * are removed before the cut so a signed link cannot be stored in pieces.
+ */
+export function providerSnippet(raw: string, prompt?: string): string {
+  let text = String(raw ?? '').slice(0, 4000);
+  const needle = prompt?.trim() ?? '';
+  if (needle.length >= 4) {
+    text = text.replace(new RegExp(escapeRegExp(needle), 'gi'), '');
+    const encoded = JSON.stringify(needle).slice(1, -1);
+    if (encoded !== needle) text = text.replace(new RegExp(escapeRegExp(encoded), 'gi'), '');
+  }
+  text = text
+    .replace(URL_PATTERN, '')
+    .replace(SECRET_PATTERN, '')
+    .replace(KEY_PREFIX_PATTERN, '');
+  return text.replace(/\s+/g, ' ').trim().slice(0, 300);
+}
+
+/** A rejected fal submit. The message keeps the status and a short, clean body. */
+export async function falRejectedSubmit(response: { status: number; text: () => Promise<string> }, prompt?: string): Promise<{ message: string; errorCode: GenerationErrorCode }> {
+  let body = '';
+  try {
+    body = await response.text();
+  } catch {
+    body = '';
+  }
+  const snippet = providerSnippet(body, prompt);
+  const message = snippet
+    ? `Generation failed (${response.status}): ${snippet}`
+    : `Generation failed (${response.status})`;
+  return { message, errorCode: httpErrorCode(response.status) };
+}
+
 /** Terminal status polls become a failed provider result. Pending and completed return null. */
-export function falPollFailure(httpStatus: number, body: unknown): { state: 'failed'; error: string } | null {
+export function falPollFailure(httpStatus: number, body: unknown): { state: 'failed'; error: string; errorCode: GenerationErrorCode } | null {
   if (falStatusStep(httpStatus, body) !== 'failed') return null;
-  if (httpStatus >= 500) return { state: 'failed', error: 'provider' };
-  if (httpStatus >= 400) return { state: 'failed', error: `provider ${httpStatus}` };
-  return { state: 'failed', error: 'failed' };
+  if (httpStatus >= 500) return { state: 'failed', error: 'provider', errorCode: 'provider_error' };
+  if (httpStatus >= 400) return { state: 'failed', error: `provider ${httpStatus}`, errorCode: httpErrorCode(httpStatus) };
+  return { state: 'failed', error: 'failed', errorCode: 'provider_error' };
 }
 
 function numericCost(data: Record<string, unknown>): number | null {
