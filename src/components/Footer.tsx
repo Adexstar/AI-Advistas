@@ -44,7 +44,7 @@ const Footer = () => {
               />
             </div>
             <p className="mt-5 text-sm leading-6 text-white/85">
-              AdVista is a workspace for ad images, short videos, templates and campaigns.
+              AdVista is a workspace for creating an ad, editing it, and running the campaign. Sending it to a social network is coming soon.
             </p>
           </div>
 

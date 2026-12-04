@@ -7,11 +7,11 @@ import { ALLOWANCES, IMAGE_CREDITS } from "@/services/billing/lockedPlan";
 import Navigation from "@/components/Navigation";
 import { RouteLoadingScreen } from "@/components/ui/loading";
 import Footer from "@/components/Footer";
-import { Check, ImageIcon, LayoutTemplate, PenLine, Clapperboard } from "lucide-react";
+import { Check, Clock, ImageIcon, LayoutTemplate, Pause } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-const PAGE_TITLE = "AdVista — Ad images and short videos in one workspace";
-const PAGE_DESCRIPTION = "Create ad images from text, turn a photo into a short video, and finish the design in a visual editor. Start free with 100 credits.";
+const PAGE_TITLE = "AdVista — Create, edit, and run ad campaigns";
+const PAGE_DESCRIPTION = "Create ad images and short videos, refine them in the editor, and keep the campaign in one place. Launching to a social network is coming soon. Start free with 100 credits.";
 
 /**
  * Real screenshots replace these labelled previews.
@@ -19,16 +19,16 @@ const PAGE_DESCRIPTION = "Create ad images from text, turn a photo into a short 
  */
 const SCREENSHOTS: {
   hero: string | null;
-  image: string | null;
-  video: string | null;
-  copy: string | null;
-  editor: string | null;
+  create: string | null;
+  edit: string | null;
+  launch: string | null;
+  run: string | null;
 } = {
   hero: null,
-  image: null,
-  video: null,
-  copy: null,
-  editor: null,
+  create: null,
+  edit: null,
+  launch: null,
+  run: null,
 };
 
 const typicalImageCredits = IMAGE_CREDITS.flux;
@@ -38,62 +38,70 @@ const typicalImageLine = typicalImageCredits === 1
 
 const proofPoints = [
   {
-    title: "Images from text",
-    detail: `No reference photos. ${typicalImageLine}`,
+    title: "Create the ad",
+    detail: `Image from text, video from a photo, copy without credits. ${typicalImageLine}`,
   },
   {
-    title: "Video from a photo",
-    detail: "A short video starts from a still. Text alone cannot make a video.",
+    title: "Edit it",
+    detail: "Visual editor, AI Studio, and a template library.",
   },
   {
-    title: "Free ad copy",
-    detail: "Headlines and body copy do not use credits.",
+    title: "Run it",
+    detail: "Pause, duplicate, status, and suggestions from your own numbers.",
   },
 ] as const;
 
 const features = [
   {
-    key: "image" as const,
-    title: "Generate images from a prompt",
-    description: `Type what you want. Image generation is text-only. A typical image costs ${typicalImageCredits === 1 ? "1 credit" : `${typicalImageCredits} credits`}.`,
-    alt: "The image prompt, with Good, Better or Best quality.",
+    key: "create" as const,
+    title: "Create",
+    soon: false,
+    description: `Make an image from a description, or a short video from a photo. Write the headline and body without using credits. You choose Good, Better or Best. There is no text-to-video. A typical image costs ${typicalImageCredits === 1 ? "1 credit" : `${typicalImageCredits} credits`}.`,
+    alt: "Creating an image from a description, a short video from a photo, and ad copy.",
     icon: ImageIcon,
   },
   {
-    key: "video" as const,
-    title: "Turn a photo into a short video",
-    description: "Add a still, choose a length and Good, Better or Best, and generate. There is no text-to-video.",
-    alt: "A short video made from a photo you add.",
-    icon: Clapperboard,
-  },
-  {
-    key: "copy" as const,
-    title: "Write ad copy for free",
-    description: "Draft headlines and body copy in the workspace. Ad copy does not use credits.",
-    alt: "Headline and body copy written in the workspace.",
-    icon: PenLine,
-  },
-  {
-    key: "editor" as const,
-    title: "Edit and reuse in one place",
-    description: "Open the result in the visual editor, start from a template, or save work to a campaign you can pause or duplicate later.",
-    alt: "The visual editor with the creative kept on its campaign.",
+    key: "edit" as const,
+    title: "Edit",
+    soon: false,
+    description: "Open the result in the visual editor, including AI Studio, or start from a template. Adjust the layout and the words, then keep the creative on the campaign.",
+    alt: "The visual editor, a template, and the creative kept on its campaign.",
     icon: LayoutTemplate,
+  },
+  {
+    key: "launch" as const,
+    title: "Launch",
+    soon: true,
+    description: "You can save a publishing job on the campaign. AdVista does not send the ad to a social network yet, and there is no sign-in to an ad account.",
+    alt: "A publishing job saved on a campaign. Sending the ad is coming soon.",
+    icon: Clock,
+  },
+  {
+    key: "run" as const,
+    title: "Run and improve",
+    soon: false,
+    description: "Pause a campaign, duplicate it, or change its status. Read the analytics stored on it. The AI Assistant suggests a next step from those numbers and the choices you have already made. Accepting a suggestion does not change the campaign. Keep files in the media library.",
+    alt: "Campaign status, stored analytics, and an AI Assistant suggestion.",
+    icon: Pause,
   },
 ] as const;
 
 const workflowSteps = [
   {
-    title: "Start with an image, a video, or a template",
-    description: "Create an image from text, make a short video from a photo, or open a template in the editor.",
+    title: "Create the ad",
+    description: "Describe an image, or add a photo for a short video. Write the headline and body. Ad copy does not use credits. Text alone cannot make a video.",
   },
   {
-    title: "Shape it in the editor",
-    description: "Adjust the layout, add your words, and keep the creative with the campaign it belongs to.",
+    title: "Refine it in the editor",
+    description: "Open the visual editor, including AI Studio, or start from a template. Keep the creative on the campaign.",
   },
   {
-    title: "Keep the next version in the same workspace",
-    description: "Generate more, reuse a template, or pause and duplicate a campaign when you need to.",
+    title: "Run the campaign",
+    description: "Pause it, duplicate it, or change its status. Read the analytics stored on it. The AI Assistant suggests a next step from those numbers and the choices you have already made.",
+  },
+  {
+    title: "Launch is coming soon",
+    description: "You can save a publishing job on the campaign. AdVista does not send the ad to a social network yet.",
   },
 ] as const;
 
@@ -142,7 +150,7 @@ function HeroPreview() {
   return (
     <PreviewSlot
       src={SCREENSHOTS.hero}
-      alt="Product preview of creating an image from a description, then choosing Good, Better or Best."
+      alt="Product preview of creating an ad, editing it, and keeping the campaign in one place."
       className="landing-rise bg-card p-1 shadow-soft"
     >
       <div className="space-y-4">
@@ -177,6 +185,8 @@ function HeroPreview() {
         <div className="grid gap-2 border-t border-border pt-3 text-sm leading-6 text-muted-foreground sm:grid-cols-2">
           <p>{typicalImageLine}</p>
           <p>Video needs a photo. Ad copy is free.</p>
+          <p>Editor, template, or campaign.</p>
+          <p>Launch to a network: coming soon.</p>
         </div>
       </div>
     </PreviewSlot>
@@ -184,40 +194,38 @@ function HeroPreview() {
 }
 
 function FeaturePreview({ featureKey }: { featureKey: (typeof features)[number]["key"] }) {
-  if (featureKey === "image") {
+  if (featureKey === "create") {
     return (
       <div className="space-y-3">
-        <p className="rounded-xl border border-border bg-card px-3 py-3 text-sm text-muted-foreground">Describe the image</p>
+        <p className="rounded-xl border border-border bg-card px-3 py-3 text-sm text-muted-foreground">Describe the image, or add a photo</p>
         <QualityChips />
-        <p className="text-xs text-muted-foreground">{typicalImageLine}</p>
+        <p className="text-xs text-muted-foreground">There is no text-to-video. Ad copy does not use credits.</p>
       </div>
     );
   }
-  if (featureKey === "video") {
-    return (
-      <div className="space-y-3">
-        <div className="flex min-h-16 items-center justify-center rounded-xl border border-dashed border-border bg-card px-3 text-sm text-muted-foreground">
-          Add a photo
-        </div>
-        <p className="text-sm text-foreground">Length and Good, Better or Best</p>
-        <p className="text-xs text-muted-foreground">Text alone cannot make a video.</p>
-      </div>
-    );
-  }
-  if (featureKey === "copy") {
+  if (featureKey === "edit") {
     return (
       <div className="space-y-2">
-        <p className="rounded-xl border border-border bg-card px-3 py-2 text-sm font-medium text-foreground">Headline</p>
-        <p className="rounded-xl border border-border bg-card px-3 py-2 text-sm text-muted-foreground">Body copy</p>
-        <p className="text-xs text-muted-foreground">Does not use credits</p>
+        <p className="rounded-xl border border-border bg-card px-3 py-2 text-sm font-medium text-foreground">Visual editor</p>
+        <p className="rounded-xl border border-border bg-card px-3 py-2 text-sm text-muted-foreground">Template, then the campaign</p>
+        <p className="text-xs text-muted-foreground">AI Studio sits in the editor.</p>
+      </div>
+    );
+  }
+  if (featureKey === "launch") {
+    return (
+      <div className="space-y-2">
+        <p className="rounded-xl border border-border bg-card px-3 py-2 text-sm font-medium text-foreground">Publishing job</p>
+        <p className="rounded-xl border border-border bg-card px-3 py-2 text-sm text-muted-foreground">Saved on the campaign</p>
+        <p className="text-xs font-medium text-foreground">Coming soon. Not sent.</p>
       </div>
     );
   }
   return (
     <div className="space-y-2">
-      <p className="rounded-xl border border-border bg-card px-3 py-2 text-sm font-medium text-foreground">Layout</p>
-      <p className="rounded-xl border border-border bg-card px-3 py-2 text-sm text-muted-foreground">Your words</p>
-      <p className="text-xs text-muted-foreground">Saved on a campaign</p>
+      <p className="rounded-xl border border-border bg-card px-3 py-2 text-sm font-medium text-foreground">Pause, duplicate, status</p>
+      <p className="rounded-xl border border-border bg-card px-3 py-2 text-sm text-muted-foreground">Analytics stored on the campaign</p>
+      <p className="text-xs text-muted-foreground">AI Assistant suggestion. Media library.</p>
     </div>
   );
 }
@@ -275,12 +283,12 @@ const Index = () => {
           />
           <div className="page-container relative grid items-center gap-10 lg:grid-cols-[minmax(0,1.05fr)_minmax(20rem,0.95fr)] lg:gap-16">
             <div className="landing-rise max-w-2xl">
-              <p className="text-sm font-medium text-accent-foreground">Ad images, short videos, and a visual editor</p>
+              <p className="text-sm font-medium text-accent-foreground">Create, edit, and run the campaign</p>
               <h1 className="mt-4 text-4xl font-semibold leading-[1.1] tracking-tight text-foreground sm:text-5xl lg:text-6xl">
-                Create ad images and short videos, then finish them in one workspace.
+                Create, edit, and run ad campaigns in one place.
               </h1>
               <p className="mt-5 max-w-2xl text-base leading-relaxed text-muted-foreground md:text-lg">
-                Describe an image and generate it from text. Turn a photo into a short video. Write ad copy without using credits. Then open the result in the editor and keep the work on a campaign in one place.
+                Make an image from a description, or a short video from a photo, and write the ad copy without using credits. Refine it in the visual editor, or start from a template, and keep it on a campaign you can pause, duplicate, and check. Sending the finished ad to a social network is coming soon.
               </p>
               <div className="mt-8 flex flex-col gap-3 sm:flex-row">
                 <Button size="lg" className="rounded-full px-7" onClick={handlePrimaryAction}>
@@ -311,10 +319,10 @@ const Index = () => {
             <div className="max-w-2xl">
               <p className="text-sm font-medium text-accent-foreground">What you can do</p>
               <h2 className="mt-3 text-3xl font-semibold tracking-tight text-foreground md:text-4xl">
-                The tools you will actually use.
+                Create, edit, launch, and improve.
               </h2>
               <p className="mt-4 text-base leading-relaxed text-muted-foreground md:text-lg">
-                Generate the creative, edit it, and keep the campaign together. You choose Good, Better or Best quality. You never have to pick a model.
+                Four parts of the same workspace. Launch is marked Coming soon, because sending an ad to a network is not connected yet. You choose Good, Better or Best. You never have to pick a model.
               </p>
             </div>
             <div className="mt-10 grid gap-6 md:grid-cols-2">
@@ -331,6 +339,9 @@ const Index = () => {
                       </span>
                       <div>
                         <h3 className="text-xl font-semibold text-foreground">{feature.title}</h3>
+                        {feature.soon ? (
+                          <p className="mt-2 inline-flex rounded-full bg-secondary px-3 py-1 text-xs font-medium text-foreground">Coming soon</p>
+                        ) : null}
                         <p className="mt-2 text-base leading-relaxed text-muted-foreground">{feature.description}</p>
                       </div>
                     </div>
@@ -346,10 +357,10 @@ const Index = () => {
             <div className="max-w-xl">
               <p className="text-sm font-medium text-accent-foreground">How it works</p>
               <h2 className="mt-3 text-3xl font-semibold tracking-tight text-foreground md:text-4xl">
-                From a first idea to a finished ad.
+                From an idea to a campaign you can keep.
               </h2>
               <p className="mt-4 text-base leading-relaxed text-muted-foreground md:text-lg">
-                You can try the flow on the free plan. No paid plan is required to look around.
+                You can try the flow on the free plan. No paid plan is required to look around. The last step is not live yet.
               </p>
             </div>
             <ol className="space-y-6">
@@ -432,7 +443,7 @@ const Index = () => {
                 Start with {freeCredits} free credits.
               </h2>
               <p className="mt-4 text-base leading-relaxed text-muted-foreground md:text-lg">
-                Make a first image or a short Good video, write the copy, and open it in the editor.
+                Make a first image or a short Good video, write the copy, open it in the editor, and keep it on a campaign.
               </p>
               <div className="mt-8 flex flex-col gap-3 sm:flex-row">
                 <Button size="lg" className="rounded-full px-7" onClick={handlePrimaryAction}>
