@@ -51,6 +51,7 @@ export function useLearnedSuggestions(focus?: CampaignTrackRecord | null) {
     suggestions,
     track: track.data ?? [],
     isLoading: !!user && (decisions.isLoading || track.isLoading),
+    isError: !!user && (decisions.isError || track.isError),
     refetch: () => Promise.all([decisions.refetch(), track.refetch()]),
     resolve,
   };

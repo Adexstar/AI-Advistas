@@ -420,7 +420,7 @@ const CampaignWorkspace = () => {
           <TabsContent value="ai-assistant" className="space-y-6 mt-0">
             <section>
               <h3 className="text-lg font-bold mb-1">AI Recommendations</h3>
-              <p className="text-sm text-muted-foreground mb-4">Continuous evaluation of your campaign performance.</p>
+              <p className="text-sm text-muted-foreground mb-4">Suggestions from this campaign’s results and the choices you have already made.</p>
               <CampaignRecommendations campaign={campaign} />
             </section>
           </TabsContent>
