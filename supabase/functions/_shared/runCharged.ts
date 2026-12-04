@@ -20,6 +20,8 @@ export interface ChargeDeps {
   submit: (gate: BeginOk) => Promise<{ requestId: string; statusUrl?: string; responseUrl?: string }>;
   poll: (job: { requestId: string; statusUrl?: string; responseUrl?: string }) => Promise<{ state: 'pending' | 'success' | 'failed'; asset?: unknown; actualCost?: number | null; error?: string; errorCode?: string | null }>;
   find: (requestId: string) => Promise<BeginOk | null> | BeginOk | null;
+  /** Copies provider URLs into storage after a successful settle. Must not refund. */
+  persist?: (gate: BeginOk, asset: unknown) => Promise<void> | void;
 }
 
 export interface ClientResult {
@@ -88,6 +90,14 @@ async function finish(deps: ChargeDeps, gate: BeginOk, job: { requestId: string;
   if (polled.state === 'success' && polled.asset) {
     const failed = await settleOrFail(deps, gate, 'success', { result: polled.asset, actualCost: polled.actualCost ?? null }, started);
     if (failed) return failed;
+    if (deps.persist) {
+      try {
+        await deps.persist(gate, polled.asset);
+      } catch {
+        // The copy is best effort. The generation stays settled and the browser still gets the provider URLs.
+        logGeneration(gate, 'success', 'persist_failed', started);
+      }
+    }
     return { http: 200, providerCalls: 1, body: clientBody(gate, 'success', polled.asset, job.requestId) };
   }
   const error = polled.error || 'no asset';

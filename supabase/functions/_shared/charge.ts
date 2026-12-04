@@ -6,6 +6,7 @@ import { json } from "./guard.ts";
 import { chargeablePhotos, MESSAGES } from "./lockedPlan.ts";
 import { ChargedError, falImageBody, falPollFailure, falRejectedSubmit, falStatusStep, falVideoBody, providerSnippet, queueUrl, readAsset } from "./falRequest.ts";
 import { quoteOf, type BeginOk, type BeginResult } from "./creditLedger.ts";
+import { persistOutputs } from "./persistOutputs.ts";
 import { runCharged } from "./runCharged.ts";
 
 export function falKey(): string | null {
@@ -75,6 +76,7 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
     quantity: Number(body.count || body.outputs || body.num_images) || 1,
     idempotencyKey: typeof body.idempotencyKey === "string" ? body.idempotencyKey : "",
     scopeKey: typeof body.scopeKey === "string" ? body.scopeKey : "",
+    prompt,
   };
 
   if (!pollId && !prompt) return json({ error: MESSAGES.prompt, creditsCharged: 0 }, 400);
@@ -139,6 +141,7 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
       };
     },
     poll: (job) => pollFal(job, kind === "video" ? 4 : 8),
+    persist: (gate, asset) => persistGeneration(userId, gate, asset),
     find: async (requestId) => {
       const admin = service();
       if (!admin) return null;
@@ -186,6 +189,55 @@ async function pollFal(job: { requestId: string; statusUrl?: string; responseUrl
     }
   }
   return { state: "pending" as const };
+}
+
+function logPersistFailure(userId: string, gate: BeginOk, started: number): void {
+  try {
+    console.log(JSON.stringify({
+      evt: "generation",
+      ledgerId: gate.ledgerId,
+      userId: gate.userId ?? userId,
+      job: gate.job ?? null,
+      tier: gate.tier ?? null,
+      status: "success",
+      errorCode: "persist_failed",
+      ms: Math.max(0, Date.now() - started),
+    }));
+  } catch {
+    // A log must never fail the generation.
+  }
+}
+
+async function persistGeneration(userId: string, gate: BeginOk, asset: unknown): Promise<void> {
+  const started = Date.now();
+  const admin = service();
+  await persistOutputs(asset, {
+    userId,
+    ledgerId: gate.ledgerId,
+    download: (url) => fetch(url),
+    upload: async (path, body, contentType) => {
+      if (!admin) throw new Error("no service client");
+      const stream = typeof ReadableStream !== "undefined" && body instanceof ReadableStream;
+      const { error } = await admin.storage.from("media-library").upload(path, body, {
+        contentType,
+        upsert: false,
+        ...(stream ? { duplex: "half" } : {}),
+      });
+      if (error) throw new Error("upload failed");
+    },
+    settle: async (result) => {
+      if (!admin) throw new Error("no service client");
+      const { data, error } = await admin.rpc("settle_generation", {
+        p_user_id: userId,
+        p_ledger_id: gate.ledgerId,
+        p_status: "success",
+        p_result: result,
+      });
+      const payload = data && typeof data === "object" ? data as { ok?: boolean } : null;
+      if (error || !payload || payload.ok === false) throw new Error("settle paths failed");
+    },
+    log: () => logPersistFailure(userId, gate, started),
+  });
 }
 
 async function requireSettle(userId: string, ledgerId: string, outcome: string, args: Record<string, unknown>): Promise<void> {

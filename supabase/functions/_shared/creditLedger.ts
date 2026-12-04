@@ -35,6 +35,9 @@ export interface LedgerRow {
   errorCode: string | null;
   settledAt: Date | null;
   createdAt: Date;
+  prompt: string | null;
+  hiddenAt: Date | null;
+  paths: string[];
 }
 
 export interface Account {
@@ -57,6 +60,8 @@ export interface BeginInput {
   scopeKey?: string | null;
   /** When the hold was opened. Defaults to the wall clock, not the allowance clock. */
   createdAt?: Date;
+  /** Stored on the row, clipped to 2000 characters. Omitted stays null. */
+  prompt?: string | null;
 }
 
 export interface BeginOk {
@@ -91,7 +96,52 @@ export interface BeginNo {
 
 export type BeginResult = BeginOk | BeginNo;
 
+export interface HistoryRow {
+  id: string;
+  job: string;
+  tier: string | null;
+  mode: string;
+  duration_seconds: number | null;
+  resolution: string | null;
+  width: number;
+  height: number;
+  credits: number;
+  status: LedgerStatus;
+  prompt: string | null;
+  created_at: Date;
+  result: Record<string, unknown> | null;
+  error: string | null;
+}
+
 let sequence = 0;
+
+export function clipPrompt(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  return Array.from(value).slice(0, 2000).join('');
+}
+
+export function historyLimit(limit: number | null | undefined): number {
+  // Omitted uses the SQL default of 24. An explicit null hits greatest(null, 1) = 1.
+  if (limit === undefined) return 24;
+  if (limit === null || !Number.isFinite(limit)) return limit === null ? 1 : 24;
+  return Math.min(50, Math.max(1, Math.trunc(limit)));
+}
+
+function friendlyHistoryError(status: LedgerStatus, credits: number): string | null {
+  if (status !== 'failed' && status !== 'refunded') return null;
+  return `Generation failed. Your ${credits} credits were returned.`;
+}
+
+function safeHistoryResult(result: unknown): Record<string, unknown> | null {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return null;
+  const data = result as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  if (typeof data.videoUrl === 'string') out.videoUrl = data.videoUrl;
+  if (typeof data.imageUrl === 'string') out.imageUrl = data.imageUrl;
+  if (Array.isArray(data.images)) out.images = data.images.filter((item): item is string => typeof item === 'string');
+  if (Array.isArray(data.paths)) out.paths = data.paths.filter((item): item is string => typeof item === 'string');
+  return out;
+}
 
 export function createLedger() {
   const accounts = new Map<string, Account>();
@@ -194,6 +244,9 @@ export function createLedger() {
       errorCode: null,
       settledAt: null,
       createdAt: input.createdAt ?? new Date(),
+      prompt: clipPrompt(input.prompt),
+      hiddenAt: null,
+      paths: [],
     };
     rows.push(row);
     holder.spentMonth += quote.credits;
@@ -233,7 +286,13 @@ export function createLedger() {
         row.errorCode = extra.errorCode ?? null;
         row.settledAt = extra.now ?? new Date();
       }
-      if (extra.result !== undefined) row.result = extra.result;
+      if (extra.result !== undefined) {
+        row.result = extra.result;
+        if (extra.result && typeof extra.result === 'object' && !Array.isArray(extra.result) && 'paths' in extra.result) {
+          const value = (extra.result as { paths?: unknown }).paths;
+          row.paths = Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+        }
+      }
       if (extra.actualCost !== undefined) row.actualCost = extra.actualCost;
       if (extra.providerJobId) row.providerJobId = extra.providerJobId;
       return row;
@@ -278,7 +337,41 @@ export function createLedger() {
     return count;
   }
 
-  return { begin, settle, sweep, account: (userId: string) => accounts.get(userId), rows, byJob };
+  function hide(userId: string, id: string, now = new Date()): void {
+    const row = rows.find((item) => item.id === id && item.userId === userId);
+    if (!row) return;
+    row.hiddenAt = now;
+  }
+
+  function history(userId: string, options: { kind?: string | null; limit?: number | null; before?: Date | null } = {}): HistoryRow[] {
+    const limit = historyLimit(options.limit);
+    return rows
+      .filter((row) => row.userId === userId)
+      .filter((row) => row.job === 'image' || row.job === 'video')
+      .filter((row) => row.hiddenAt === null)
+      .filter((row) => options.kind == null || row.job === options.kind)
+      .filter((row) => !options.before || row.createdAt < options.before)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .slice(0, limit)
+      .map((row) => ({
+        id: row.id,
+        job: row.job,
+        tier: row.tier,
+        mode: row.mode,
+        duration_seconds: row.duration,
+        resolution: row.resolution,
+        width: row.width,
+        height: row.height,
+        credits: row.credits,
+        status: row.status,
+        prompt: row.prompt,
+        created_at: row.createdAt,
+        result: safeHistoryResult(row.result),
+        error: friendlyHistoryError(row.status, row.credits),
+      }));
+  }
+
+  return { begin, settle, sweep, hide, history, account: (userId: string) => accounts.get(userId), rows, byJob };
 }
 
 export type CreditLedger = ReturnType<typeof createLedger>;
