@@ -4,6 +4,7 @@
 import { MESSAGES, refundNotice, type Quote } from './lockedPlan.ts';
 import type { BeginOk, BeginResult } from './creditLedger.ts';
 import { ChargedError, providerSnippet } from './falRequest.ts';
+import { isStorageFullError } from './persistOutputs.ts';
 
 export interface SettleExtra {
   result?: unknown;
@@ -20,8 +21,10 @@ export interface ChargeDeps {
   submit: (gate: BeginOk) => Promise<{ requestId: string; statusUrl?: string; responseUrl?: string }>;
   poll: (job: { requestId: string; statusUrl?: string; responseUrl?: string }) => Promise<{ state: 'pending' | 'success' | 'failed'; asset?: unknown; actualCost?: number | null; error?: string; errorCode?: string | null }>;
   find: (requestId: string) => Promise<BeginOk | null> | BeginOk | null;
-  /** Copies provider URLs into storage after a successful settle. Must not refund. */
+  /** Copies provider URLs into storage. A storage_full throw is refunded. Other failures are not. */
   persist?: (gate: BeginOk, asset: unknown) => Promise<void> | void;
+  /** Room for another saved file. Checked before the credit hold. */
+  storage?: () => Promise<{ ok: true } | { ok: false; message: string }>;
 }
 
 export interface ClientResult {
@@ -34,6 +37,16 @@ export async function runCharged(deps: ChargeDeps, pollId?: string): Promise<Cli
   if (pollId) return resume(deps, pollId);
   if (!deps.key()) {
     return { http: 503, providerCalls: 0, body: { error: MESSAGES.notConfigured, code: 'not_configured', creditsCharged: 0 } };
+  }
+  if (deps.storage) {
+    try {
+      const room = await deps.storage();
+      if (!room.ok) {
+        return { http: 409, providerCalls: 0, body: { error: room.message, code: 'storage_full', creditsCharged: 0 } };
+      }
+    } catch {
+      return { http: 503, providerCalls: 0, body: { error: MESSAGES.storageUnchecked, code: 'storage_unavailable', creditsCharged: 0 } };
+    }
   }
   const gate = await deps.begin();
   if (!gate.ok) {
@@ -88,16 +101,16 @@ async function finish(deps: ChargeDeps, gate: BeginOk, job: { requestId: string;
     };
   }
   if (polled.state === 'success' && polled.asset) {
-    const failed = await settleOrFail(deps, gate, 'success', { result: polled.asset, actualCost: polled.actualCost ?? null }, started);
-    if (failed) return failed;
     if (deps.persist) {
       try {
         await deps.persist(gate, polled.asset);
-      } catch {
-        // The copy is best effort. The generation stays settled and the browser still gets the provider URLs.
+      } catch (error) {
+        if (isStorageFullError(error)) return storageRefund(deps, gate, messageOf(error), started);
         logGeneration(gate, 'success', 'persist_failed', started);
       }
     }
+    const failed = await settleOrFail(deps, gate, 'success', { result: polled.asset, actualCost: polled.actualCost ?? null }, started);
+    if (failed) return failed;
     return { http: 200, providerCalls: 1, body: clientBody(gate, 'success', polled.asset, job.requestId) };
   }
   const error = polled.error || 'no asset';
@@ -194,6 +207,24 @@ async function settleOrFail(
       },
     };
   }
+}
+
+async function storageRefund(deps: ChargeDeps, gate: BeginOk, reason: string, started: number): Promise<ClientResult> {
+  const failed = await settleOrFail(deps, gate, 'failed', { error: reason, errorCode: 'storage_full' }, started);
+  if (failed) return failed;
+  const returned = refundNotice(gate.credits);
+  return {
+    http: 409,
+    providerCalls: 1,
+    body: {
+      error: `${reason} ${returned}`.replace(/\s+/g, ' ').trim(),
+      code: 'storage_full',
+      status: 'refunded',
+      creditsRestored: gate.credits > 0,
+      creditsReturned: gate.credits,
+      creditsCharged: 0,
+    },
+  };
 }
 
 async function refund(

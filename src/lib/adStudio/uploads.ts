@@ -36,6 +36,11 @@ export function unsupportedTypeMessage(name: string): string {
 }
 
 export const UPLOAD_NETWORK_MESSAGE = 'The upload failed. Check your connection and try again.';
+export const STORAGE_FULL_UPLOAD = 'Your media storage is full.';
+
+export function isStorageFullMessage(value: string): boolean {
+  return /media storage is full|\bstorage_full\b/i.test(value);
+}
 
 export function checkFile(file: File, kind: UploadKind): string | null {
   if (kind === 'video' && !file.type.startsWith('video/')) return `${file.name} is not a video.`;
@@ -94,6 +99,7 @@ export function uploadErrorMessage(error: unknown, name = 'This file'): string {
   const parts = readError(error);
   const blob = `${parts.message} ${parts.code}`.toLowerCase();
   if (blob.includes('bucket not found') || parts.code === 'NoSuchBucket') return UPLOADS_NOT_READY;
+  if (blob.includes('storage_full')) return STORAGE_FULL_UPLOAD;
   if (
     parts.status === 413
     || blob.includes('entitytoolarge')

@@ -137,6 +137,18 @@ describe('followGeneration', () => {
     expect(result.error).toBe('Generation failed. Your 20 credits were returned.');
   });
 
+  it('keeps the storage-full sentence instead of rewriting it as a credit refund', async () => {
+    const message = 'Your 5 GB of media storage is full. Nothing was generated and no credits were used.';
+    const result = await followGeneration(async () => ({
+      data: { code: 'storage_full', status: 'refunded', creditsReturned: 20, creditsCharged: 0, error: message },
+      error: null,
+    }), { prompt: 'A shoe', idempotencyKey: 'once' }, { timeoutMs: 60_000, now: () => 0, sleep: async () => undefined });
+
+    expect(result.pending).toBe(false);
+    expect(result.error).toBe(message);
+    expect(result.error).not.toBe('Generation failed. Your 20 credits were returned.');
+  });
+
   it('stops when the ledger row is refunded', async () => {
     let calls = 0;
     const result = await followGeneration(async () => {

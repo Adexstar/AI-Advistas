@@ -17,6 +17,7 @@ vi.mock('@/lib/mediaUrl', () => ({
 
 import {
   MAX_UPLOAD_MB,
+  STORAGE_FULL_UPLOAD,
   UPLOAD_NETWORK_MESSAGE,
   UPLOADS_NOT_READY,
   checkFile,
@@ -116,6 +117,9 @@ describe('uploadAttachment', () => {
 
     storageUpload.mockResolvedValueOnce({ error: Object.assign(new Error('The object exceeded the maximum allowed size'), { status: 413, name: 'StorageApiError' }) });
     await expect(uploadAttachment('user-1', file('a.mp4', 'video/mp4', 1), 'video')).rejects.toThrow('a.mp4 is larger than 50 MB.');
+
+    storageUpload.mockResolvedValueOnce({ error: { message: 'storage_full', status: 400, code: 'check_violation' } });
+    await expect(uploadAttachment('user-1', file('a.png', 'image/png', 1), 'image')).rejects.toThrow(STORAGE_FULL_UPLOAD);
 
     storageUpload.mockResolvedValueOnce({ error: { message: 'mime type text/plain is not supported', status: 415 } });
     await expect(uploadAttachment('user-1', file('a.png', 'image/png', 1), 'image')).rejects.toThrow(unsupportedTypeMessage('a.png'));

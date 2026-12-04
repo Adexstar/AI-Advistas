@@ -2,9 +2,12 @@ import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { signedMediaUrl } from '@/lib/mediaUrl';
-import { checkUpload, uploadErrorMessage } from '@/lib/adStudio/uploads';
+import { checkUpload, isStorageFullMessage, uploadErrorMessage } from '@/lib/adStudio/uploads';
 import { useAuth } from '@/hooks/useAuth';
+import { usePlan } from '@/hooks/usePlan';
 import { useToast } from '@/hooks/use-toast';
+import { mediaStorageFromRpc, type MediaStorageSnapshot } from '@/services/billing/storageQuota';
+import { type PlanSlug } from '@/services/billing/lockedPlan';
 
 export type MediaAsset = {
   id: string;
@@ -33,6 +36,25 @@ export type MediaFolder = {
 };
 
 export const BUCKET = 'media-library';
+
+/** Usage and quota from `media_storage()`. Falls back to the plan constant when the migration is not applied yet. */
+export function useMediaStorage() {
+  const { user } = useAuth();
+  const { currentPlan } = usePlan();
+  const userId = user?.id;
+  const plan = (currentPlan || 'free') as PlanSlug;
+  return useQuery({
+    queryKey: ['media-storage', userId, plan],
+    enabled: !!userId,
+    queryFn: async (): Promise<MediaStorageSnapshot> => {
+      const { data, error } = await supabase.rpc('media_storage');
+      if (error) throw error;
+      const parsed = mediaStorageFromRpc(data, plan);
+      if (!parsed) throw new Error('Storage usage was not returned.');
+      return parsed;
+    },
+  });
+}
 
 export const detectType = (mime: string): 'image' | 'video' | 'audio' | 'document' => {
   if (mime.startsWith('image/')) return 'image';
@@ -180,9 +202,14 @@ export const useUploadAssets = () => {
     },
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ['media-assets'] });
+      qc.invalidateQueries({ queryKey: ['media-storage'] });
       toast({ title: `Uploaded ${res.length} file${res.length === 1 ? '' : 's'}` });
     },
-    onError: (e: unknown) => toast({ title: 'Upload failed', description: uploadErrorMessage(e), variant: 'destructive' }),
+    onError: (e: unknown) => {
+      const message = uploadErrorMessage(e);
+      if (isStorageFullMessage(message)) return;
+      toast({ title: 'Upload failed', description: message, variant: 'destructive' });
+    },
   });
 };
 
@@ -201,6 +228,7 @@ export const useDeleteAsset = () => {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['media-assets'] });
+      qc.invalidateQueries({ queryKey: ['media-storage'] });
       toast({ title: 'Asset deleted' });
     },
     onError: (e: any) => toast({ title: 'Delete failed', description: e.message, variant: 'destructive' }),

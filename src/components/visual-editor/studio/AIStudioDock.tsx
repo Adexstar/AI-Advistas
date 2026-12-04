@@ -6,10 +6,12 @@ import { usePlan } from '@/hooks/usePlan';
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { useProviders } from '@/lib/adStudio/providers';
-import { ACCEPT, checkFile, uploadAttachment } from '@/lib/adStudio/uploads';
+import { ACCEPT, checkFile, isStorageFullMessage, uploadAttachment } from '@/lib/adStudio/uploads';
 import { creditMeter, creditResetLabel, creditShortfallText, creditsFit, creditsMeterText, dailyCreditsText, dailyResetLabel } from '@/components/ad-studio/CreateMediaPage';
 import { generationAttempt, generationDone, invokeGeneration, keepWatching, resumeBody } from '@/services/billing/invokeGeneration';
 import { BestLockNote, ProBadge, bestTierLocked, fallbackTier } from '@/components/billing/BestQualityLock';
+import { StorageFullNotice } from '@/components/billing/StorageFullNotice';
+import { creditsReturnedOf, isStorageFullPayload } from '@/services/billing/storageQuota';
 import { MESSAGES, planSlug, shouldRefreshCredits, type Resolution, type Tier } from '@/services/billing/lockedPlan';
 import {
   COMPOSER_ASPECTS, COMPOSER_DURATIONS, QUALITY_COPY, QUALITY_TIERS, VIDEO_HINT,
@@ -65,6 +67,7 @@ export const AIStudioDock: React.FC<{
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
+  const [storageBlock, setStorageBlock] = useState<number | null>(null);
   const [results, setResults] = useState<ResultItem[]>([]);
   const photoRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLInputElement>(null);
@@ -188,12 +191,17 @@ export const AIStudioDock: React.FC<{
         if (!mounted.current) return;
         setReferences((current) => current.filter((item) => item.id !== id));
         const message = failure instanceof Error && failure.message ? failure.message : 'Try again.';
-        setError(message);
-        toast({
-          title: `${file.name} was not uploaded`,
-          description: message,
-          variant: 'destructive',
-        });
+        if (isStorageFullMessage(message)) {
+          setStorageBlock(0);
+          setError('');
+        } else {
+          setError(message);
+          toast({
+            title: `${file.name} was not uploaded`,
+            description: message,
+            variant: 'destructive',
+          });
+        }
       }
     }
   };
@@ -230,6 +238,7 @@ export const AIStudioDock: React.FC<{
     }
     setBusy(true);
     setError('');
+    setStorageBlock(null);
     setStatus('Creating…');
     const scope = mode === 'image'
       ? `editor-image:${prompt.slice(0, 40)}:1`
@@ -247,6 +256,12 @@ export const AIStudioDock: React.FC<{
           return;
         }
         generationDone(scope);
+        if (isStorageFullPayload(data) || (imageError && isStorageFullMessage(imageError))) {
+          setStorageBlock(creditsReturnedOf(data));
+          setError('');
+          setStatus('');
+          return;
+        }
         if (imageError || !data?.imageUrl) throw new Error(imageError || (typeof data?.error === 'string' ? data.error : 'No image was returned.'));
         const urls: string[] = Array.isArray(data.images) ? data.images : [data.imageUrl];
         setResults((current) => [
@@ -271,6 +286,12 @@ export const AIStudioDock: React.FC<{
           return;
         }
         generationDone(scope);
+        if (isStorageFullPayload(data) || (videoError && isStorageFullMessage(videoError))) {
+          setStorageBlock(creditsReturnedOf(data));
+          setError('');
+          setStatus('');
+          return;
+        }
         if (videoError) throw new Error(videoError);
         if (typeof data?.videoUrl !== 'string') throw new Error(typeof data?.error === 'string' ? data.error : 'No video was returned.');
         setResults((current) => [{ id: crypto.randomUUID(), kind: 'video', url: data.videoUrl as string, prompt }, ...current]);
@@ -283,8 +304,13 @@ export const AIStudioDock: React.FC<{
       const message = failure instanceof Error ? failure.message : 'Create failed.';
       const shown = message === 'Failed to fetch' ? 'Create failed.' : message;
       refresh();
-      if (shouldRefreshCredits(null, shown)) refresh();
-      setError(shown);
+      if (isStorageFullMessage(shown)) {
+        setStorageBlock(0);
+        setError('');
+      } else {
+        if (shouldRefreshCredits(null, shown)) refresh();
+        setError(shown);
+      }
     } finally {
       setBusy(false);
     }
@@ -603,6 +629,7 @@ export const AIStudioDock: React.FC<{
           </p>
         )}
         {status && <p className="mt-2 text-xs text-[#C8BEFF]" role="status">{status}</p>}
+        {storageBlock != null && <div className="mt-2"><StorageFullNotice plan={plan} tone="dark" creditsReturned={storageBlock} /></div>}
         {error && <p data-testid="studio-error" role="alert" className="mt-2 rounded-lg border border-[#6B3A3A] bg-[#2A1A1A] px-3 py-2 text-xs leading-snug text-[#F3C7C7]">{error}</p>}
       </div>
 

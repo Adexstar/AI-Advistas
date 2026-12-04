@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { createLedger, historyLimit } from '../../../supabase/functions/_shared/creditLedger.ts';
-import { extensionFor, MAX_MEDIA_BYTES, outputUrls, persistOutputs } from '../../../supabase/functions/_shared/persistOutputs.ts';
+import { StorageFullError, extensionFor, MAX_MEDIA_BYTES, outputUrls, persistOutputs } from '../../../supabase/functions/_shared/persistOutputs.ts';
 import { ChargedError, falImageBody, falPollFailure, falRejectedSubmit, falStatusStep, falVideoBody, providerSnippet } from '../../../supabase/functions/_shared/falRequest.ts';
 import { ENDPOINTS, FLUX_ENDPOINT, IDEOGRAM_ENDPOINT } from '../../../supabase/functions/_shared/falEndpoints.ts';
-import { chargeablePhotos, legalVideoChoice, planSlug, quoteImage, quoteVideo, refundNotice } from '../../../supabase/functions/_shared/lockedPlan.ts';
+import { MESSAGES, chargeablePhotos, legalVideoChoice, planSlug, quoteImage, quoteVideo, refundNotice } from '../../../supabase/functions/_shared/lockedPlan.ts';
 import { runCharged } from '../../../supabase/functions/_shared/runCharged.ts';
 import type { BeginInput } from '../../../supabase/functions/_shared/creditLedger.ts';
 
@@ -836,6 +836,70 @@ describe('generation history', () => {
     expect(settled).toBe(false);
     expect(skipped).toBe(1);
     expect(MAX_MEDIA_BYTES).toBe(52428800);
+  });
+
+  it('lets a quota refusal escape so the hold can be refunded', async () => {
+    await expect(persistOutputs({ videoUrl: 'https://cdn.example/v.mp4' }, {
+      userId: user,
+      ledgerId: 'led_full',
+      download: async () => responseFor('video/mp4', 4),
+      upload: async () => { throw new StorageFullError(); },
+      settle: async () => { throw new Error('must not settle'); },
+      log: () => { throw new Error('must not log as persist_failed'); },
+    })).rejects.toBeInstanceOf(StorageFullError);
+  });
+
+  it('refuses a full library before opening a credit hold', async () => {
+    const ledger = createLedger();
+    let began = 0;
+    const result = await runCharged(attempt(ledger, 'full', {
+      storage: async () => ({ ok: false, message: 'Your 5 GB of media storage is full. Nothing was generated and no credits were used.' }),
+      begin: () => {
+        began += 1;
+        return ledger.begin({ ...video(), idempotencyKey: 'full', prompt: 'A red shoe on marble' });
+      },
+    }));
+    expect(result.http).toBe(409);
+    expect(result.providerCalls).toBe(0);
+    expect(result.body).toMatchObject({
+      code: 'storage_full',
+      creditsCharged: 0,
+      error: 'Your 5 GB of media storage is full. Nothing was generated and no credits were used.',
+    });
+    expect(began).toBe(0);
+    expect(ledger.rows).toHaveLength(0);
+  });
+
+  it('takes no credits when storage cannot be checked', async () => {
+    const ledger = createLedger();
+    const result = await runCharged(attempt(ledger, 'unchecked', {
+      storage: async () => { throw new Error('media_storage missing'); },
+    }));
+    expect(result.http).toBe(503);
+    expect(result.providerCalls).toBe(0);
+    expect(result.body).toMatchObject({ code: 'storage_unavailable', creditsCharged: 0, error: MESSAGES.storageUnchecked });
+    expect(ledger.rows).toHaveLength(0);
+  });
+
+  it('refunds the hold when saving the file hits the quota', async () => {
+    const ledger = createLedger();
+    const result = await runCharged(attempt(ledger, 'quota', {
+      persist: async () => { throw new StorageFullError(); },
+    }));
+    expect(result.http).toBe(409);
+    expect(result.providerCalls).toBe(1);
+    expect(result.body).toMatchObject({
+      code: 'storage_full',
+      status: 'refunded',
+      creditsCharged: 0,
+      creditsReturned: 20,
+    });
+    expect(result.body.error).toContain('Your media storage is full.');
+    expect(result.body.error).toContain('Your 20 credits were returned.');
+    const row = ledger.rows.find((item) => item.idempotencyKey === 'quota');
+    expect(row?.status).toBe('refunded');
+    expect(row?.errorCode).toBe('storage_full');
+    expect(ledger.account(user)?.spentMonth).toBe(0);
   });
 
   it('keeps the first settle when success is recorded again', () => {

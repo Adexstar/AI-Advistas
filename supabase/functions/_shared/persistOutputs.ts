@@ -1,5 +1,6 @@
 // Best-effort copy of provider output into the private media-library bucket.
-// A failed copy is logged and swallowed. It must not fail or refund the generation.
+// A failed copy is logged and swallowed, except a quota rejection: that is
+// rethrown so the caller can refund the hold. The file was not kept.
 
 export const MEDIA_BUCKET = 'media-library';
 export const MAX_MEDIA_BYTES = 50 * 1024 * 1024;
@@ -23,6 +24,24 @@ const EXTENSIONS: Record<string, string> = {
   'audio/ogg': 'ogg',
   'audio/aac': 'aac',
 };
+
+/** Raised when storage refuses the object because the plan quota is full. */
+export class StorageFullError extends Error {
+  readonly code = 'storage_full';
+  constructor(message = 'Your media storage is full.') {
+    super(message);
+    this.name = 'StorageFullError';
+  }
+}
+
+export function isStorageFullError(error: unknown): boolean {
+  if (error instanceof StorageFullError) return true;
+  if (!error || typeof error !== 'object') return false;
+  const row = error as { code?: unknown; message?: unknown; name?: unknown; error?: unknown };
+  if (row.code === 'storage_full' || row.name === 'StorageFullError') return true;
+  const text = `${typeof row.message === 'string' ? row.message : ''} ${typeof row.error === 'string' ? row.error : ''}`;
+  return /\bstorage_full\b/i.test(text);
+}
 
 export interface PersistDeps {
   userId: string;
@@ -147,17 +166,21 @@ export async function persistOutputs(asset: unknown, deps: PersistDeps): Promise
       try {
         const saved = await storeOne(urls[index], index, deps);
         if (saved) paths.push(saved);
-      } catch {
+      } catch (error) {
+        if (isStorageFullError(error)) throw error;
         failed = true;
         safeLog(deps);
       }
     }
     if (failed || paths.length === 0) return;
-    const base = asset && typeof asset === 'object' && !Array.isArray(asset)
-      ? { ...(asset as Record<string, unknown>) }
-      : {};
-    await deps.settle({ ...base, paths });
-  } catch {
+    const record = asset && typeof asset === 'object' && !Array.isArray(asset)
+      ? asset as Record<string, unknown>
+      : null;
+    const stored = { ...(record ?? {}), paths };
+    if (record) record.paths = paths;
+    await deps.settle(stored);
+  } catch (error) {
+    if (isStorageFullError(error)) throw error;
     safeLog(deps);
   }
 }

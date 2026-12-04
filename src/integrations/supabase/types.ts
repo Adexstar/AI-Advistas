@@ -2345,6 +2345,10 @@ export type Database = {
         Args: { p_provider_job_id: string; p_user_id: string }
         Returns: Json
       }
+      media_storage: {
+        Args: { p_user_id?: string }
+        Returns: Json
+      }
       restore_campaign_version: {
         Args: { p_campaign_id: string; p_version_id: string }
         Returns: undefined
