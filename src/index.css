@@ -400,6 +400,25 @@ All colors MUST be HSL.
     background: hsl(0 0% 100%);
   }
 
+  /* Fabric's editing proxy stays invisible and at least 16px so iOS does not zoom. */
+  .visual-editor [data-fabric='textarea'] {
+    font-size: 16px !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    opacity: 0 !important;
+    max-width: 16px;
+    max-height: 16px;
+  }
+
+  /* The editor is a fixed studio surface. A horizontal pan would reveal the page behind it. */
+  html.visual-editor-scroll-lock,
+  html.visual-editor-scroll-lock body {
+    overflow: hidden !important;
+    overscroll-behavior: none;
+    background-color: hsl(var(--studio-bg));
+    background-image: none;
+  }
+
   .visual-editor .editor-heading {
     font-family: "Outfit", system-ui, sans-serif;
     letter-spacing: 0;
