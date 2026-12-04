@@ -6,7 +6,16 @@ import { TableSkeleton } from "./skeletons";
 describe("loading primitives", () => {
   it("holds the route with the AdVista mark", () => {
     render(<RouteLoadingScreen />);
-    expect(screen.getByRole("status")).toHaveTextContent("Opening AdVista");
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("Opening AdVista");
+    const mark = status.querySelector("img");
+    expect(mark).toHaveAttribute("src", "/brand/logo-mark.png");
+    expect(mark).toHaveAttribute("width", "64");
+    expect(mark).toHaveAttribute("height", "64");
+    expect(status.querySelector(".adv-mark-stage")).not.toBeNull();
+    expect(status.querySelector(".adv-mark-sheen")).not.toBeNull();
+    expect(status.querySelector(".adv-shimmer")).toBeNull();
+    expect(status).toHaveAttribute("aria-live", "polite");
   });
 
   it("reserves one cell for every table column", () => {

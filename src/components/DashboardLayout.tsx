@@ -34,7 +34,6 @@ import {
   Settings,
   Server,
   Shield,
-  Sparkles,
   Store,
   Users,
   X,
@@ -48,6 +47,7 @@ import GlobalSearch from "@/components/GlobalSearch";
 import MobileBottomNav from "@/components/MobileBottomNav";
 import NotifyBadge from "@/components/ui/NotifyBadge";
 import { CreateNewMenu } from "@/components/CreateNewMenu";
+import { BrandMark } from "@/components/brand/BrandMark";
 
 
 type NavItem = {
@@ -272,13 +272,11 @@ const SidebarBody = ({
         {/* Sidebar Top — logo + actions */}
         <div className="sidebar-top">
           <div className={cn("flex items-center px-3", collapsed ? "h-auto flex-col gap-1 py-2" : "h-14")}>
-            <NavLink to="/create" onClick={close} className="flex min-w-0 items-center gap-3">
-              <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-primary">
-                <Sparkles className="h-4 w-4 text-white" />
-              </div>
+            <NavLink to="/create" onClick={close} aria-label="AdVista" className={cn("flex min-w-0 items-center", collapsed ? "h-9 w-9 justify-center" : "gap-2.5")}>
+              <BrandMark size={32} />
               {!collapsed && (
-                <div className="min-w-0">
-                  <p className="text-truncate text-base font-bold text-sidebar-foreground">AdVista</p>
+                <div className="min-w-0" aria-hidden="true">
+                  <p className="text-truncate font-editor-heading text-base font-semibold tracking-tight text-sidebar-foreground">AdVista</p>
                   <p className="text-truncate text-[11px] font-medium text-sidebar-foreground/50">Advertising Studio</p>
                 </div>
               )}
@@ -477,11 +475,9 @@ const DashboardShell = () => {
             ) : admin ? (
               <span className="text-base font-semibold">{activePage.title}</span>
             ) : (
-            <NavLink to="/create" className="flex items-center gap-2">
-              <div className="grid h-7 w-7 place-items-center rounded-lg bg-primary">
-                <Sparkles className="h-3.5 w-3.5 text-white" />
-              </div>
-              <span className="text-sm font-bold text-foreground">AdVista</span>
+            <NavLink to="/create" aria-label="AdVista" className="flex items-center gap-2">
+              <BrandMark size={28} />
+              <span aria-hidden="true" className="font-editor-heading text-sm font-semibold tracking-tight text-foreground">AdVista</span>
             </NavLink>
             )}
           </div>

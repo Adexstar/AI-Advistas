@@ -29,6 +29,7 @@ import {
   Palette, Sun, Zap, Eye, EyeOff, Pause, ChevronRight, RefreshCw, GripVertical, Pipette, Box,
   ChevronUp, Scissors, FlipHorizontal2, Mic, Captions, MessageSquare,
 } from 'lucide-react';
+import { BrandMark } from '@/components/brand/BrandMark';
 import { AIActionsMenu } from '@/components/visual-editor/ai/AIActionsMenu';
 import { AIQuickActionsMenu } from '@/components/visual-editor/ai/AIQuickActionsMenu';
 import { consumePendingEditorTemplate, peekPendingEditorTemplate } from '@/lib/templateEditorSession';
@@ -120,8 +121,8 @@ const IconRail: React.FC<{ active: string; studioOpen?: boolean; onChange: (id: 
   return (
   <aside className="studio-tool-rail hidden md:flex h-full w-[72px] shrink-0 flex-col items-stretch border-r border-[#2a2b2d] bg-[#0f1012]">
     <div className="flex items-center justify-center py-3">
-      <button type="button" aria-label="AdVista Create home" onClick={() => navigate('/create')} className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#6E56F5]">
-        <Sparkles className="h-4 w-4 text-white" />
+      <button type="button" aria-label="AdVista Create home" onClick={() => navigate('/create')} className="flex h-8 w-8 items-center justify-center rounded-lg">
+        <BrandMark size={32} alt="" />
       </button>
     </div>
     <nav className="flex-1 space-y-0.5 overflow-y-auto px-1.5 pb-2 pt-1">
