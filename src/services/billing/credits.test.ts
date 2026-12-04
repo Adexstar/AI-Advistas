@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { createLedger } from '../../../supabase/functions/_shared/creditLedger.ts';
+import { createLedger, historyLimit } from '../../../supabase/functions/_shared/creditLedger.ts';
+import { extensionFor, MAX_MEDIA_BYTES, outputUrls, persistOutputs } from '../../../supabase/functions/_shared/persistOutputs.ts';
 import { ChargedError, falImageBody, falPollFailure, falRejectedSubmit, falStatusStep, falVideoBody, providerSnippet } from '../../../supabase/functions/_shared/falRequest.ts';
 import { ENDPOINTS, FLUX_ENDPOINT, IDEOGRAM_ENDPOINT } from '../../../supabase/functions/_shared/falEndpoints.ts';
 import { chargeablePhotos, legalVideoChoice, planSlug, quoteImage, quoteVideo, refundNotice } from '../../../supabase/functions/_shared/lockedPlan.ts';
@@ -676,5 +677,306 @@ describe('generation error codes', () => {
     expect(quiet.rows.find((item) => item.idempotencyKey === 'rpc')?.status).toBe('pending');
     broken.mockRestore();
     errorSpy.mockRestore();
+  });
+});
+
+describe('generation history', () => {
+  function attempt(ledger: ReturnType<typeof createLedger>, key: string, over: Record<string, unknown> = {}) {
+    return {
+      key: () => 'present',
+      begin: () => ledger.begin({ ...video(), idempotencyKey: key, prompt: 'A red shoe on marble' }),
+      attach: (id: string, job: { requestId: string }) => { ledger.settle(id, 'pending', { providerJobId: job.requestId }); },
+      settle: (id: string, outcome: 'success' | 'failed', extra?: { result?: unknown; actualCost?: number | null; error?: string | null; errorCode?: string | null }) => {
+        ledger.settle(id, outcome, extra);
+      },
+      submit: async () => ({ requestId: `job-${key}` }),
+      poll: async () => ({ state: 'success' as const, asset: { videoUrl: 'https://cdn.example/v.mp4', imageUrl: 'https://cdn.example/v.mp4' } }),
+      find: () => null,
+      ...over,
+    };
+  }
+
+  function responseFor(contentType: string, length: number | null, bytes = new Uint8Array([1, 2, 3, 4])): Response {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(bytes);
+        controller.close();
+      },
+    });
+    const headers = new Headers({ 'content-type': contentType });
+    if (length !== null) headers.set('content-length', String(length));
+    return { ok: true, headers, body: stream } as Response;
+  }
+
+  it('stores the prompt and truncates it to 2000 characters', () => {
+    const stored = (prompt?: string | null) => {
+      const ledger = createLedger();
+      const opened = ledger.begin({
+        ...video(),
+        idempotencyKey: 'once',
+        ...(prompt !== undefined ? { prompt } : {}),
+      });
+      expect(opened.ok).toBe(true);
+      return ledger.rows[0].prompt;
+    };
+    const long = `${'shoe '.repeat(500)}tail`;
+    expect(Array.from(long).length).toBeGreaterThan(2000);
+    expect(stored(long)).toBe(Array.from(long).slice(0, 2000).join(''));
+    expect(Array.from(stored(long) || '').length).toBe(2000);
+    expect(stored('A red shoe')).toBe('A red shoe');
+    expect(stored()).toBeNull();
+    expect(stored(null)).toBeNull();
+    expect(stored('')).toBe('');
+    const sql = readFileSync('supabase/migrations/20261204063903_generation_history.sql', 'utf8');
+    expect(sql).toContain('ADD COLUMN IF NOT EXISTS prompt text');
+    expect(sql).toContain("left(p_request->>'prompt', 2000)");
+    const charge = readFileSync('supabase/functions/_shared/charge.ts', 'utf8');
+    const request = charge.slice(charge.indexOf('const request = {'), charge.indexOf('if (!pollId && !prompt)'));
+    expect(request).toContain('prompt,');
+    const sweep = readFileSync('supabase/migrations/20261203220000_sweep_stale_generations.sql', 'utf8');
+    const signature = 'private.begin_generation(p_user_id uuid, p_request jsonb)';
+    const sourceOf = (file: string) => {
+      const start = file.indexOf(`CREATE OR REPLACE FUNCTION ${signature}`);
+      const end = file.indexOf('\n$$;', start);
+      return file.slice(start, end + '\n$$;'.length);
+    };
+    const stripped = sourceOf(sql).replace(', prompt', '').replace(", left(p_request->>'prompt', 2000)", '');
+    expect(stripped).toBe(sourceOf(sweep));
+    expect(sql).toContain('REVOKE ALL ON FUNCTION private.begin_generation(uuid, jsonb) FROM PUBLIC, anon, authenticated');
+    expect(sql).toContain('GRANT EXECUTE ON FUNCTION public.begin_generation(uuid, jsonb) TO service_role');
+  });
+
+  it('calls persist after success and stores paths without changing the browser payload', async () => {
+    const ledger = createLedger();
+    const uploads: { path: string; body: unknown; contentType: string }[] = [];
+    const result = await runCharged(attempt(ledger, 'saved', {
+      persist: async (gate: { ledgerId: string; userId?: string }, asset: unknown) => {
+        const media = responseFor('video/mp4', 4);
+        await persistOutputs(asset, {
+          userId: gate.userId || user,
+          ledgerId: gate.ledgerId,
+          download: async () => media,
+          upload: async (path, body, contentType) => { uploads.push({ path, body, contentType }); },
+          settle: async (stored) => { ledger.settle(gate.ledgerId, 'success', { result: stored }); },
+          log: () => { throw new Error('persist should succeed'); },
+        });
+      },
+    }));
+    const row = ledger.rows.find((item) => item.idempotencyKey === 'saved');
+    expect(result.http).toBe(200);
+    expect(result.body).toMatchObject({ status: 'success', videoUrl: 'https://cdn.example/v.mp4' });
+    expect(result.body).not.toHaveProperty('paths');
+    expect(uploads).toHaveLength(1);
+    expect(uploads[0].contentType).toBe('video/mp4');
+    expect(uploads[0].body).toBeInstanceOf(ReadableStream);
+    expect(uploads[0].path).toBe(`${user}/generations/${row?.id}-0.mp4`);
+    expect(row?.paths).toEqual([uploads[0].path]);
+    expect(row?.result).toMatchObject({ videoUrl: 'https://cdn.example/v.mp4', paths: [uploads[0].path] });
+    expect(row?.status).toBe('success');
+    expect(ledger.account(user)?.spentMonth).toBe(20);
+    expect(outputUrls({ videoUrl: 'https://cdn.example/v.mp4', imageUrl: 'https://cdn.example/a.png', images: ['https://cdn.example/a.png', 'https://cdn.example/b.png'] })).toEqual([
+      'https://cdn.example/v.mp4',
+      'https://cdn.example/a.png',
+      'https://cdn.example/b.png',
+    ]);
+    expect(extensionFor('image/jpeg; charset=binary')).toBe('jpg');
+    expect(extensionFor('image/png')).toBe('png');
+  });
+
+  it('still returns success and does not refund when persist throws or a copy fails', async () => {
+    const ledger = createLedger();
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((line?: unknown) => { logs.push(String(line)); });
+    const thrown = await runCharged(attempt(ledger, 'boom', {
+      persist: async () => { throw new Error('copy failed https://fal.media/secret?token=abc'); },
+    }));
+    expect(thrown.http).toBe(200);
+    expect(thrown.body).toMatchObject({ status: 'success', videoUrl: 'https://cdn.example/v.mp4', creditsCharged: 20 });
+    expect(thrown.body).not.toHaveProperty('paths');
+    expect(thrown.body).not.toHaveProperty('code');
+    const row = ledger.rows.find((item) => item.idempotencyKey === 'boom');
+    expect(row?.status).toBe('success');
+    expect(row?.paths).toEqual([]);
+    expect(ledger.account(user)?.spentMonth).toBe(20);
+    const failure = logs.map((line) => JSON.parse(line)).find((item) => item.errorCode === 'persist_failed');
+    expect(failure).toMatchObject({ evt: 'generation', status: 'success', errorCode: 'persist_failed', ledgerId: row?.id, userId: user, job: 'video' });
+    expect(JSON.stringify(logs)).not.toContain('fal.media');
+    expect(JSON.stringify(logs)).not.toContain('secret');
+    spy.mockRestore();
+
+    const quiet = createLedger();
+    let settled = false;
+    let logged = 0;
+    await expect(persistOutputs(
+      { videoUrl: 'https://cdn.example/v.mp4', endpoint: 'fal-ai/kling-video/v3/pro/image-to-video', actualCost: 9 },
+      {
+        userId: user,
+        ledgerId: 'led_x',
+        download: async () => { throw new Error('https://fal.media/secret'); },
+        upload: async () => { throw new Error('upload'); },
+        settle: async () => { settled = true; },
+        log: () => { logged += 1; },
+      },
+    )).resolves.toBeUndefined();
+    expect(settled).toBe(false);
+    expect(logged).toBe(1);
+    expect(quiet.rows).toHaveLength(0);
+
+    let uploaded = false;
+    let skipped = 0;
+    await persistOutputs({ videoUrl: 'https://cdn.example/huge.mp4' }, {
+      userId: user,
+      ledgerId: 'led_y',
+      download: async () => responseFor('video/mp4', MAX_MEDIA_BYTES + 1),
+      upload: async () => { uploaded = true; },
+      settle: async () => { settled = true; },
+      log: () => { skipped += 1; },
+    });
+    expect(uploaded).toBe(false);
+    expect(settled).toBe(false);
+    expect(skipped).toBe(1);
+    expect(MAX_MEDIA_BYTES).toBe(52428800);
+  });
+
+  it('keeps the first settle when success is recorded again', () => {
+    const ledger = createLedger();
+    const opened = ledger.begin({ ...video(), idempotencyKey: 'twice', prompt: 'A red shoe' });
+    if (!opened.ok) throw new Error('hold');
+    const when = new Date('2026-12-04T00:00:00Z');
+    ledger.settle(opened.ledgerId, 'success', {
+      result: { videoUrl: 'https://cdn.example/v.mp4' },
+      actualCost: 0.25,
+      now: when,
+    });
+    const spent = ledger.account(user)?.spentMonth;
+    const row = ledger.rows[0];
+    ledger.settle(opened.ledgerId, 'success', {
+      result: { videoUrl: 'https://cdn.example/v.mp4', paths: [`${user}/generations/${row.id}-0.mp4`] },
+      now: new Date('2026-12-05T00:00:00Z'),
+      errorCode: 'persist_failed',
+    });
+    expect(ledger.account(user)?.spentMonth).toBe(spent);
+    expect(row.status).toBe('success');
+    expect(row.settledAt).toEqual(when);
+    expect(row.errorCode).toBeNull();
+    expect(row.actualCost).toBe(0.25);
+    expect(row.paths).toEqual([`${user}/generations/${row.id}-0.mp4`]);
+    expect(row.credits).toBe(20);
+  });
+
+  it('matches history rules and hides only the caller row', () => {
+    const ledger = createLedger();
+    const other = 'user-b';
+    const first = ledger.begin({
+      ...video(),
+      idempotencyKey: 'older',
+      prompt: 'first clip',
+      createdAt: new Date('2026-12-01T00:00:00Z'),
+    });
+    const second = ledger.begin({
+      ...video(),
+      idempotencyKey: 'newer',
+      prompt: 'second clip',
+      createdAt: new Date('2026-12-03T00:00:00Z'),
+    });
+    if (!first.ok || !second.ok) throw new Error('hold');
+    ledger.settle(first.ledgerId, 'failed', { error: 'raw fal-ai/kling https://cdn.example/secret', errorCode: 'provider_error' });
+    ledger.settle(second.ledgerId, 'success', {
+      result: {
+        videoUrl: 'https://cdn.example/v.mp4',
+        endpoint: 'fal-ai/kling-video/v3/pro/image-to-video',
+        actual_cost: 1.5,
+        estimated_cost: 2,
+        error: 'raw provider text',
+        paths: [`${user}/generations/${second.ledgerId}-0.mp4`],
+      },
+    });
+    ledger.begin({
+      userId: user,
+      plan: 'free',
+      job: 'image',
+      idempotencyKey: 'poster',
+      prompt: 'a poster',
+      createdAt: new Date('2026-12-02T00:00:00Z'),
+      image: { plan: 'free', textInImage: false, speed: 'turbo', width: 1024, height: 1024, quantity: 1 },
+    });
+    ledger.begin({ userId: user, plan: 'free', job: 'ad_copy', idempotencyKey: 'copy', prompt: 'headline' });
+    const theirs = ledger.begin({ ...video(), userId: other, idempotencyKey: 'theirs', prompt: 'other person' });
+    if (!theirs.ok) throw new Error('hold');
+
+    const page = ledger.history(user);
+    expect(page.map((item) => item.prompt)).toEqual(['second clip', 'a poster', 'first clip']);
+    expect(page.map((item) => item.job)).toEqual(['video', 'image', 'video']);
+    expect(ledger.history(other).map((item) => item.id)).toEqual([theirs.ledgerId]);
+    expect(ledger.history(user, { kind: 'image' }).map((item) => item.job)).toEqual(['image']);
+    expect(ledger.history(user, { before: new Date('2026-12-03T00:00:00Z') }).map((item) => item.prompt)).toEqual(['a poster', 'first clip']);
+    expect(ledger.history(user, { limit: 1 })).toHaveLength(1);
+    expect(ledger.history(user, { limit: 0 })).toHaveLength(1);
+    expect(ledger.history(user, { limit: 100 })).toHaveLength(3);
+    expect(historyLimit(undefined)).toBe(24);
+    expect(historyLimit(null)).toBe(1);
+    expect(historyLimit(0)).toBe(1);
+    expect(historyLimit(100)).toBe(50);
+
+    const failed = page.find((item) => item.prompt === 'first clip');
+    expect(failed?.error).toBe('Generation failed. Your 20 credits were returned.');
+    expect(failed?.status).toBe('refunded');
+    const saved = page.find((item) => item.prompt === 'second clip');
+    expect(saved?.error).toBeNull();
+    expect(saved?.result).toEqual({
+      videoUrl: 'https://cdn.example/v.mp4',
+      paths: [`${user}/generations/${second.ledgerId}-0.mp4`],
+    });
+    const dumped = JSON.stringify(ledger.history(user));
+    for (const secret of ['endpoint', 'actual_cost', 'estimated_cost', 'errorCode', 'providerJobId', 'statusUrl', 'responseUrl', 'fal-ai', 'kling', 'secret', 'provider_error', 'raw provider']) {
+      expect(dumped).not.toContain(secret);
+    }
+
+    const target = ledger.rows.find((row) => row.id === first.ledgerId);
+    ledger.hide(other, first.ledgerId);
+    expect(target?.hiddenAt).toBeNull();
+    expect(ledger.history(user).some((item) => item.id === first.ledgerId)).toBe(true);
+    const hiddenAt = new Date('2026-12-04T01:00:00Z');
+    ledger.hide(user, first.ledgerId, hiddenAt);
+    expect(target?.hiddenAt).toEqual(hiddenAt);
+    expect(ledger.rows.find((row) => row.id === first.ledgerId)).toBe(target);
+    expect(ledger.history(user).some((item) => item.id === first.ledgerId)).toBe(false);
+    expect(ledger.history(other)).toHaveLength(1);
+  });
+
+  it('keeps provider endpoints, costs, and raw errors out of generation_history', () => {
+    const sql = readFileSync('supabase/migrations/20261204063903_generation_history.sql', 'utf8');
+    const history = sql.slice(sql.indexOf('FUNCTION public.generation_history'), sql.indexOf('FUNCTION public.hide_generation'));
+    for (const secret of ['endpoint', 'error_code', 'provider_job_id', 'status_url', 'response_url', 'actual_cost', 'estimated_cost', 'fal-ai', 'kling', 'ideogram', 'minimax', 'ledger.error']) {
+      expect(history).not.toContain(secret);
+    }
+    expect(history).toContain('auth.uid()');
+    expect(history).toContain('SECURITY DEFINER');
+    expect(history).toContain('SET search_path = private, public');
+    expect(history).toContain("ledger.job IN ('image', 'video')");
+    expect(history).toContain('ledger.hidden_at IS NULL');
+    expect(history).toContain('ORDER BY ledger.created_at DESC');
+    expect(history).toContain('least(greatest(p_limit, 1), 50)');
+    expect(history).toContain("'Generation failed. Your ' || ledger.credits::text || ' credits were returned.'");
+    expect(history).toContain('REVOKE ALL ON FUNCTION public.generation_history(text, integer, timestamptz) FROM PUBLIC, anon');
+    expect(history).toContain('GRANT EXECUTE ON FUNCTION public.generation_history(text, integer, timestamptz) TO authenticated');
+    const hide = sql.slice(sql.indexOf('FUNCTION public.hide_generation'));
+    expect(hide).toContain('SET hidden_at = now()');
+    expect(hide).toContain('user_id = v_uid');
+    expect(hide).not.toMatch(/DELETE/i);
+    expect(hide).toContain('REVOKE ALL ON FUNCTION public.hide_generation(uuid) FROM PUBLIC, anon');
+    expect(hide).toContain('GRANT EXECUTE ON FUNCTION public.hide_generation(uuid) TO authenticated');
+    expect(sql).not.toContain('FUNCTION public.credit_ledger');
+    expect(sql).toContain('ADD COLUMN IF NOT EXISTS hidden_at timestamptz');
+    const types = readFileSync('src/integrations/supabase/types.ts', 'utf8');
+    expect(types).toContain('generation_history:');
+    expect(types).toContain('hide_generation:');
+    expect(types).toContain('p_kind?: string');
+    expect(types).toContain('p_limit?: number');
+    expect(types).toContain('p_before?: string');
+    expect(types).toContain('p_id: string');
+    expect(types).toContain('prompt: string | null');
+    expect(readFileSync('supabase/functions/_shared/charge.ts', 'utf8')).toContain('persist: (gate, asset) => persistGeneration');
+    expect(readFileSync('supabase/functions/_shared/runCharged.ts', 'utf8')).toContain("logGeneration(gate, 'success', 'persist_failed', started)");
   });
 });
