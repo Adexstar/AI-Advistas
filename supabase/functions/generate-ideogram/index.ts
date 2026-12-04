@@ -12,6 +12,11 @@ Deno.serve(async (req) => {
   try {
     return await handleCharged(req, gate.user.id, "ideogram");
   } catch (error) {
+    try {
+      console.error("generate-ideogram failed");
+    } catch {
+      // A log must not replace the response.
+    }
     const message = error instanceof Error ? error.message : "Image generation failed";
     return json({ error: message, creditsCharged: 0 }, 500);
   }

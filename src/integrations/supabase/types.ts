@@ -2392,6 +2392,7 @@ export type Database = {
         Args: {
           p_actual_cost?: number
           p_error?: string
+          p_error_code?: string
           p_ledger_id: string
           p_provider_job_id?: string
           p_response_url?: string

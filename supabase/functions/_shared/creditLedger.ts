@@ -32,6 +32,8 @@ export interface LedgerRow {
   status: LedgerStatus;
   result: unknown;
   error: string | null;
+  errorCode: string | null;
+  settledAt: Date | null;
   createdAt: Date;
 }
 
@@ -76,6 +78,9 @@ export interface BeginOk {
   result: unknown;
   statusUrl: string | null;
   responseUrl: string | null;
+  userId?: string;
+  job?: string;
+  tier?: string | null;
 }
 
 export interface BeginNo {
@@ -133,6 +138,9 @@ export function createLedger() {
       result: row.result,
       statusUrl: row.statusUrl,
       responseUrl: row.responseUrl,
+      userId: row.userId,
+      job: row.job,
+      tier: row.tier,
     };
   }
 
@@ -183,6 +191,8 @@ export function createLedger() {
       status: 'pending',
       result: null,
       error: null,
+      errorCode: null,
+      settledAt: null,
       createdAt: input.createdAt ?? new Date(),
     };
     rows.push(row);
@@ -198,6 +208,7 @@ export function createLedger() {
     result?: unknown;
     actualCost?: number | null;
     error?: string | null;
+    errorCode?: string | null;
     now?: Date;
   } = {}): LedgerRow | null {
     const row = rows.find((item) => item.id === ledgerId);
@@ -211,12 +222,17 @@ export function createLedger() {
       return row;
     }
     if (outcome === 'success') {
+      const alreadySettled = row.status === 'success';
       if (row.status === 'refunded') {
         const holder = account(row.userId, accounts.get(row.userId)?.plan || 'free', extra.now ?? new Date());
         holder.spentMonth += row.credits;
         holder.spentDay += row.credits;
       }
-      if (row.status !== 'success') row.status = 'success';
+      if (!alreadySettled) {
+        row.status = 'success';
+        row.errorCode = extra.errorCode ?? null;
+        row.settledAt = extra.now ?? new Date();
+      }
       if (extra.result !== undefined) row.result = extra.result;
       if (extra.actualCost !== undefined) row.actualCost = extra.actualCost;
       if (extra.providerJobId) row.providerJobId = extra.providerJobId;
@@ -229,6 +245,8 @@ export function createLedger() {
       holder.spentDay = Math.max(0, holder.spentDay - row.credits);
       row.status = 'refunded';
       row.error = extra.error ?? null;
+      row.errorCode = extra.errorCode ?? null;
+      row.settledAt = extra.now ?? new Date();
     }
     return row;
   }
@@ -254,7 +272,7 @@ export function createLedger() {
     for (const row of rows) {
       if (userId && row.userId !== userId) continue;
       if (!stale(row, now)) continue;
-      settle(row.id, 'failed', { error: 'Generation timed out.', now });
+      settle(row.id, 'failed', { error: 'Generation timed out.', errorCode: 'timeout', now });
       if (row.status === 'refunded') count += 1;
     }
     return count;
