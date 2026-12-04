@@ -2303,29 +2303,6 @@ export type Database = {
           isSetofReturn: false
         }
       }
-      generation_history: {
-        Args: {
-          p_before?: string
-          p_kind?: string
-          p_limit?: number
-        }
-        Returns: {
-          created_at: string
-          credits: number
-          duration_seconds: number | null
-          error: string | null
-          height: number
-          id: string
-          job: string
-          mode: string
-          prompt: string | null
-          resolution: string | null
-          result: Json
-          status: string
-          tier: string | null
-          width: number
-        }[]
-      }
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]
@@ -2333,20 +2310,12 @@ export type Database = {
         }
         Returns: boolean
       }
-      hide_generation: {
-        Args: { p_id: string }
-        Returns: undefined
-      }
       increment_template_usage: {
         Args: { template_id: string }
         Returns: undefined
       }
       lookup_generation: {
         Args: { p_provider_job_id: string; p_user_id: string }
-        Returns: Json
-      }
-      media_storage: {
-        Args: { p_user_id?: string }
         Returns: Json
       }
       restore_campaign_version: {
@@ -2423,7 +2392,6 @@ export type Database = {
         Args: {
           p_actual_cost?: number
           p_error?: string
-          p_error_code?: string
           p_ledger_id: string
           p_provider_job_id?: string
           p_response_url?: string
