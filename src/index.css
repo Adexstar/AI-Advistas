@@ -35,6 +35,117 @@ All colors MUST be HSL.
   animation: adv-fade-in 150ms ease;
 }
 
+/* Loader mark: soft glow, a masked sheen, and a twinkle on the crystal star. */
+.adv-mark-stage {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  overflow: visible;
+}
+
+.adv-mark-stage img {
+  position: relative;
+  z-index: 1;
+}
+
+.adv-mark-glow {
+  position: absolute;
+  z-index: 0;
+  inset: -22% -10% -16%;
+  border-radius: 50%;
+  background: radial-gradient(circle, hsl(250 89% 66% / 0.5) 0%, hsl(255 78% 62% / 0.2) 46%, transparent 72%);
+  filter: blur(8px);
+  animation: adv-mark-breathe 2.8s ease-in-out infinite;
+}
+
+.adv-mark-sheen {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  pointer-events: none;
+  background-image: linear-gradient(
+    128deg,
+    transparent 0%,
+    transparent 42%,
+    hsl(0 0% 100% / 0.08) 46%,
+    hsl(0 0% 100% / 0.82) 50%,
+    hsl(204 100% 90% / 0.28) 54%,
+    transparent 60%,
+    transparent 100%
+  );
+  background-size: 260% 260%;
+  background-repeat: no-repeat;
+  background-position: 130% 130%;
+  mix-blend-mode: screen;
+  -webkit-mask-image: url("/brand/logo-mark.png");
+  mask-image: url("/brand/logo-mark.png");
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  animation: adv-mark-sheen 1.9s ease-in-out infinite;
+}
+
+.adv-mark-star {
+  position: absolute;
+  z-index: 3;
+  left: 90.3%;
+  top: 22.5%;
+  width: 11px;
+  height: 11px;
+  translate: -50% -50%;
+  color: hsl(198 100% 96%);
+  pointer-events: none;
+  filter: drop-shadow(0 0 3px hsl(198 100% 78% / 0.85));
+}
+
+.adv-mark-star svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-origin: center;
+  animation: adv-mark-twinkle 1.9s ease-in-out infinite;
+}
+
+@keyframes adv-mark-breathe {
+  0%, 100% { opacity: 0.42; scale: 0.94; }
+  50% { opacity: 0.82; scale: 1; }
+}
+
+@keyframes adv-mark-sheen {
+  0% { background-position: 128% 128%; opacity: 0; }
+  16% { opacity: 1; }
+  78% { opacity: 1; }
+  100% { background-position: -28% -28%; opacity: 0; }
+}
+
+@keyframes adv-mark-twinkle {
+  0%, 100% { opacity: 0.2; transform: scale(0.84); }
+  46% { opacity: 1; transform: scale(1); }
+  70% { opacity: 0.55; transform: scale(0.92); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .adv-mark-glow,
+  .adv-mark-sheen,
+  .adv-mark-star,
+  .adv-mark-star svg {
+    animation: none;
+  }
+
+  .adv-mark-glow {
+    opacity: 0.5;
+    scale: 1;
+  }
+
+  .adv-mark-sheen,
+  .adv-mark-star {
+    display: none;
+  }
+}
+
 @layer base {
   :root {
     --space-1: 0.25rem;
