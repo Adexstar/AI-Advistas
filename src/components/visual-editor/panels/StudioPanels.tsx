@@ -7,13 +7,14 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { loadLibraryTemplates } from '@/services/templates/publishLibrary';
 import { signedMediaUrl } from '@/lib/mediaUrl';
-import { checkUpload, uploadErrorMessage } from '@/lib/adStudio/uploads';
+import { checkUpload, isStorageFullMessage, uploadErrorMessage } from '@/lib/adStudio/uploads';
 import { useAuth } from '@/hooks/useAuth';
 import { toast } from '@/hooks/use-toast';
 import { usePlan } from '@/hooks/usePlan';
 import { generationAttempt, generationDone, invokeGeneration, keepWatching, resumeBody } from '@/services/billing/invokeGeneration';
 import { QualityChoice, videoCredits } from '@/components/billing/QualityChoice';
-import type { Resolution, Tier } from '@/services/billing/lockedPlan';
+import { StorageFullNotice } from '@/components/billing/StorageFullNotice';
+import { planSlug, type Resolution, type Tier } from '@/services/billing/lockedPlan';
 import { placeFittedImage, replaceImageKeepingFrame } from '@/components/visual-editor/canvasImagePlacement';
 import { isOverlayScrim } from '@/services/templates/loadIntoCanvas';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -548,11 +549,14 @@ export const UploadsPanel: React.FC<{
   onPendingConsumed?: () => void;
 }> = ({ canvas, onChanged, selected, embedded = false, pendingFiles = null, onPendingConsumed }) => {
   const { user } = useAuth();
+  const { currentPlan } = usePlan();
+  const plan = planSlug(currentPlan, true);
   const qc = useQueryClient();
   const rollRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
   const filesRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const [storageFull, setStorageFull] = useState(false);
   const [view, setView] = useState<'roll' | 'all'>('roll');
   const [q, setQ] = useState('');
   const [dragOver, setDragOver] = useState(false);
@@ -645,8 +649,15 @@ export const UploadsPanel: React.FC<{
         }
       }
       qc.invalidateQueries({ queryKey: ['editor-media'] });
-      if (failed) toast({ title: 'Added to your design', description: `${failed} file${failed === 1 ? '' : 's'} couldn’t be saved to your library — they’re still on the canvas.${reason ? ` ${reason}` : ''}`, variant: 'destructive' });
-      else toast({ title: 'Added to your design', description: user ? 'Also saved to your camera roll.' : 'Sign in to keep uploads in your library.' });
+      if (failed && isStorageFullMessage(reason)) {
+        setStorageFull(true);
+        toast({ title: 'Media storage is full', description: reason, variant: 'destructive' });
+      } else if (failed) {
+        toast({ title: 'Added to your design', description: `${failed} file${failed === 1 ? '' : 's'} couldn’t be saved to your library — they’re still on the canvas.${reason ? ` ${reason}` : ''}`, variant: 'destructive' });
+      } else {
+        setStorageFull(false);
+        toast({ title: 'Added to your design', description: user ? 'Also saved to your camera roll.' : 'Sign in to keep uploads in your library.' });
+      }
     } finally {
       setBusy(false);
       [rollRef, cameraRef, filesRef].forEach((r) => { if (r.current) r.current.value = ''; });
@@ -674,6 +685,7 @@ export const UploadsPanel: React.FC<{
         <input ref={rollRef} type="file" multiple accept="image/*" hidden onChange={(e) => upload(e.target.files)} />
         <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => upload(e.target.files)} />
         <input ref={filesRef} type="file" multiple accept="image/*,video/*,audio/*" hidden onChange={(e) => upload(e.target.files)} />
+        {storageFull && <div className="mb-3"><StorageFullNotice plan={plan} tone="dark" /></div>}
         <SelectedBanner
           selected={selected}
           hint={selected?.type === 'image'

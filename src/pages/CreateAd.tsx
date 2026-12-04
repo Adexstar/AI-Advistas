@@ -19,6 +19,7 @@ import { Calendar } from '@/components/ui/calendar';
 import { cn } from '@/lib/utils';
 import { supabase } from '@/integrations/supabase/client';
 import { signedMediaUrl } from '@/lib/mediaUrl';
+import { uploadErrorMessage } from '@/lib/adStudio/uploads';
 import { useAuth } from '@/hooks/useAuth';
 import { CreativeService, creativeDocument } from '@/services/creative/CreativeService';
 import { TemplateEngine } from '@/services/templates/TemplateEngine';
@@ -542,7 +543,7 @@ export default function CreateAd() {
     if (!user) return;
     const path = `${user.id}/creatives/${Date.now()}-${f.name}`;
     const { error: uploadError } = await supabase.storage.from('media-library').upload(path, f);
-    if (uploadError) { toast.error(uploadError.message); return; }
+    if (uploadError) { toast.error(uploadErrorMessage(uploadError, f.name)); return; }
     const signedUrl = await signedMediaUrl(path);
     setValue('mediaUrl', signedUrl);
     toast.success('Media uploaded');

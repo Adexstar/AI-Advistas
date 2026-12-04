@@ -1,7 +1,9 @@
 import {
   ALLOWANCES,
   IMAGE_CREDITS,
+  MEDIA_STORAGE_BYTES,
   VIDEO_CREDITS,
+  formatStorageAmount,
   maxVideoSeconds,
   resolutionsFor,
   tiersFor,
@@ -73,6 +75,7 @@ function featuresFor(plan: PlanSlug): string[] {
   const lines = [
     `${allowance.month.toLocaleString('en-GB')} credits a month`,
     `${allowance.day}-credit daily cap`,
+    `${formatStorageAmount(MEDIA_STORAGE_BYTES[plan])} media storage`,
   ];
   const onlyTier = tiers[0] ?? 'good';
   if (tiers.length === 1) {

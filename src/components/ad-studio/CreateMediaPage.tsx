@@ -11,13 +11,15 @@ import { isMobileBrowser } from '@/lib/mobileBrowser';
 import { stylesKey } from '@/components/ad-studio/StyleSheet';
 import { ADVISTA_STYLES, styleById, type AdStyle } from '@/lib/adStudio/styles';
 import { StyleStore } from '@/lib/adStudio/styleStore';
-import { ACCEPT, checkFile, uploadAttachment } from '@/lib/adStudio/uploads';
+import { ACCEPT, checkFile, isStorageFullMessage, uploadAttachment } from '@/lib/adStudio/uploads';
 import { downloadDataUrl } from '@/lib/adStudio/build';
 import { useProviders } from '@/lib/adStudio/providers';
 import {
   generationAttempt, generationDone, generationRequestId, invokeGeneration, keepWatching, rememberedJob, rememberJob,
 } from '@/services/billing/invokeGeneration';
 import { BestLockNote, ProBadge, bestTierLocked, fallbackTier } from '@/components/billing/BestQualityLock';
+import { StorageFullNotice } from '@/components/billing/StorageFullNotice';
+import { creditsReturnedOf, isStorageFullPayload } from '@/services/billing/storageQuota';
 import { MESSAGES, planSlug, type Resolution, type Tier } from '@/services/billing/lockedPlan';
 import {
   IMAGE_COUNT, IMAGE_RATIOS, IMAGE_SCOPE, IMAGE_SIZE_DETAIL, RESOLUTION_DETAIL, VIDEO_RATIOS, VIDEO_SCOPE, VIDEO_SIZE_DETAIL,
@@ -172,6 +174,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
   const [busy, setBusy] = useState(false);
   const [phase, setPhase] = useState('');
   const [error, setError] = useState('');
+  const [storageBlock, setStorageBlock] = useState<number | null>(null);
   const [result, setResult] = useState<{ mode: MediaMode; urls: string[] } | null>(null);
   const [downloading, setDownloading] = useState(false);
   const mounted = useRef(true);
@@ -235,6 +238,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
     setMode(nextMode);
     setBusy(true);
     setError('');
+    setStorageBlock(null);
     setPhase('Creating…');
     setResult(null);
     try {
@@ -256,6 +260,11 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
       setPhase('');
       refresh();
       if (outcome.error) {
+        if (isStorageFullPayload(outcome.data) || isStorageFullMessage(outcome.error)) {
+          setStorageBlock(creditsReturnedOf(outcome.data));
+          setError('');
+          return;
+        }
         if (shouldRefreshCredits(outcome.data, outcome.error)) refresh();
         setError(outcome.error);
         return;
@@ -326,8 +335,13 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
         if (mounted.current) {
           setFiles((current) => current.filter((item) => item.id !== id));
           const message = messageOf(failure, 'Try again.');
-          setError(message);
-          toast({ title: `${file.name} was not uploaded`, description: message, variant: 'destructive' });
+          if (isStorageFullMessage(message)) {
+            setStorageBlock(0);
+            setError('');
+          } else {
+            setError(message);
+            toast({ title: `${file.name} was not uploaded`, description: message, variant: 'destructive' });
+          }
         }
       } finally {
         URL.revokeObjectURL(local);
@@ -768,6 +782,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
                   </div>
                 )}
                 {phase && <p className="mt-2 text-[13px] text-white/65" role="status">{phase}</p>}
+                {storageBlock != null && <div className="mt-3"><StorageFullNotice plan={plan} tone="dark" creditsReturned={storageBlock} /></div>}
                 {error && <p className="mt-2 text-[13px] text-rose-400" role="alert">{error}</p>}
               </div>
             </div>

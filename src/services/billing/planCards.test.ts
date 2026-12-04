@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ALLOWANCES, IMAGE_CREDITS, VIDEO_CREDITS } from '../../../supabase/functions/_shared/lockedPlan.ts';
+import { ALLOWANCES, IMAGE_CREDITS, MEDIA_STORAGE_BYTES, VIDEO_CREDITS, formatStorageAmount } from '../../../supabase/functions/_shared/lockedPlan.ts';
 import { PLAN_PRICES } from '../../../supabase/functions/_shared/reconcile.ts';
 import { PLAN_CARDS } from './planCards';
 
@@ -38,6 +38,12 @@ describe('plan cards', () => {
     expect(starter?.features.join(' ')).toContain('Best is not included');
     expect(starter?.features.join(' ')).toContain(`${videos(ALLOWANCES.starter.month, VIDEO_CREDITS.i2v.better['480p'])} Better videos`);
     expect(free?.features.join(' ')).toContain('Good quality only');
+    expect(free?.features[2]).toBe(`${formatStorageAmount(MEDIA_STORAGE_BYTES.free)} media storage`);
+    expect(starter?.features[2]).toBe(`${formatStorageAmount(MEDIA_STORAGE_BYTES.starter)} media storage`);
+    expect(pro?.features[2]).toBe(`${formatStorageAmount(MEDIA_STORAGE_BYTES.pro)} media storage`);
+    expect(free?.features[2]).toBe('5 GB media storage');
+    expect(starter?.features[2]).toBe('15 GB media storage');
+    expect(pro?.features[2]).toBe('50 GB media storage');
     expect(free?.features.join(' ')).not.toMatch(/locked/);
     expect(pro?.features.join(' ')).toContain(`${videos(ALLOWANCES.pro.month, VIDEO_CREDITS.i2v.best['480p'])} Best videos`);
     expect(pro?.features.join(' ')).toContain('Good, Better and Best');

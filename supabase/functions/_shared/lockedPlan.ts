@@ -14,6 +14,20 @@ export const ALLOWANCES: Record<PlanSlug, { month: number; day: number }> = {
   pro: { month: 2000, day: 400 },
 };
 
+/** Binary gigabyte. The database quota function uses the same multiplier. */
+const GIBIBYTE = 1024 * 1024 * 1024;
+
+/**
+ * Media library quota for each plan.
+ * The database function is what uploads and generations enforce.
+ * These numbers are the same values, for plan cards and the storage meter.
+ */
+export const MEDIA_STORAGE_BYTES: Record<PlanSlug, number> = {
+  free: 5 * GIBIBYTE,
+  starter: 15 * GIBIBYTE,
+  pro: 50 * GIBIBYTE,
+};
+
 /** Credits per second. Kling tiers use one price for both resolutions. */
 export const VIDEO_CREDITS: Record<VideoMode, Record<Tier, Record<Resolution, number>>> = {
   i2v: {
@@ -55,7 +69,59 @@ export const MESSAGES = {
   refunded: 'The generation failed. Credits were returned.',
   missingKey: 'Missing idempotency key.',
   prompt: 'A prompt is required.',
+  storageUnchecked: 'Could not check storage. Nothing was generated and no credits were used.',
 } as const;
+
+function storageAmount(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
+  const gibibyte = 1024 * 1024 * 1024;
+  const mebibyte = 1024 * 1024;
+  if (bytes >= gibibyte) return `${oneDecimal(bytes / gibibyte)} GB`;
+  if (bytes >= mebibyte) return `${oneDecimal(bytes / mebibyte)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function oneDecimal(value: number): string {
+  const rounded = Math.round(value * 10) / 10;
+  return Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1);
+}
+
+/** "5 GB", "2.3 GB", "800 MB". Quotas land on whole gigabytes. */
+export function formatStorageAmount(bytes: number): string {
+  return storageAmount(bytes);
+}
+
+/** "2.3 GB of 15 GB used". */
+export function formatStorageUsage(usedBytes: number, quotaBytes: number): string {
+  return `${storageAmount(usedBytes)} of ${storageAmount(quotaBytes)} used`;
+}
+
+/** Free offers Upgrade. Starter offers Upgrade to Pro. Pro has no upgrade. */
+export function storageUpgradeLabel(plan: PlanSlug): 'Upgrade' | 'Upgrade to Pro' | null {
+  if (plan === 'free') return 'Upgrade';
+  if (plan === 'starter') return 'Upgrade to Pro';
+  return null;
+}
+
+/** Copy for a library that cannot take another file. */
+export function storageFullNotice(plan: PlanSlug): { message: string; action: 'Upgrade' | 'Upgrade to Pro' | null } {
+  const amount = storageAmount(MEDIA_STORAGE_BYTES[plan]);
+  if (plan === 'pro') {
+    return {
+      message: `Your ${amount} of media storage is full. Delete files you no longer need to free up space.`,
+      action: null,
+    };
+  }
+  return {
+    message: `Your ${amount} of media storage is full.`,
+    action: storageUpgradeLabel(plan),
+  };
+}
+
+/** Refusal returned before a generation hold. No credits are taken. */
+export function storageFullGenerationMessage(plan: PlanSlug): string {
+  return `${storageFullNotice(plan).message} Nothing was generated and no credits were used.`;
+}
 
 /** Shown when a hold is returned. The number is the credits that were refunded. */
 export function refundNotice(credits: number): string {

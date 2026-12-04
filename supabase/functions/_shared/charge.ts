@@ -3,10 +3,10 @@
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { json } from "./guard.ts";
-import { chargeablePhotos, MESSAGES } from "./lockedPlan.ts";
+import { chargeablePhotos, MESSAGES, storageFullGenerationMessage, type PlanSlug } from "./lockedPlan.ts";
 import { ChargedError, falImageBody, falPollFailure, falRejectedSubmit, falStatusStep, falVideoBody, providerSnippet, queueUrl, readAsset } from "./falRequest.ts";
 import { quoteOf, type BeginOk, type BeginResult } from "./creditLedger.ts";
-import { persistOutputs } from "./persistOutputs.ts";
+import { StorageFullError, isStorageFullError, persistOutputs } from "./persistOutputs.ts";
 import { runCharged } from "./runCharged.ts";
 
 export function falKey(): string | null {
@@ -141,6 +141,7 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
       };
     },
     poll: (job) => pollFal(job, kind === "video" ? 4 : 8),
+    storage: () => storageRoom(userId),
     persist: (gate, asset) => persistGeneration(userId, gate, asset),
     find: async (requestId) => {
       const admin = service();
@@ -191,6 +192,23 @@ async function pollFal(job: { requestId: string; statusUrl?: string; responseUrl
   return { state: "pending" as const };
 }
 
+function planOf(value: unknown): PlanSlug {
+  return value === "starter" || value === "pro" ? value : "free";
+}
+
+async function storageRoom(userId: string): Promise<{ ok: true } | { ok: false; message: string }> {
+  const admin = service();
+  if (!admin) throw new Error(MESSAGES.storageUnchecked);
+  const { data, error } = await admin.rpc("media_storage", { p_user_id: userId });
+  if (error || !data || typeof data !== "object") throw new Error(MESSAGES.storageUnchecked);
+  const row = data as { full?: unknown; usedBytes?: unknown; quotaBytes?: unknown; plan?: unknown };
+  const used = Number(row.usedBytes);
+  const quota = Number(row.quotaBytes);
+  const full = row.full === true || (Number.isFinite(used) && Number.isFinite(quota) && used >= quota);
+  if (!full) return { ok: true };
+  return { ok: false, message: storageFullGenerationMessage(planOf(row.plan)) };
+}
+
 function logPersistFailure(userId: string, gate: BeginOk, started: number): void {
   try {
     console.log(JSON.stringify({
@@ -223,7 +241,10 @@ async function persistGeneration(userId: string, gate: BeginOk, asset: unknown):
         upsert: false,
         ...(stream ? { duplex: "half" } : {}),
       });
-      if (error) throw new Error("upload failed");
+      if (error) {
+        if (isStorageFullError(error)) throw new StorageFullError();
+        throw new Error("upload failed");
+      }
     },
     settle: async (result) => {
       if (!admin) throw new Error("no service client");

@@ -169,6 +169,7 @@ function isFinished(data: Record<string, unknown> | null): boolean {
 
 function isRefunded(data: Record<string, unknown> | null): boolean {
   if (!data) return false;
+  if (data.code === 'storage_full') return true;
   return data.status === 'refunded' || data.status === 'failed' || data.code === 'refunded';
 }
 
@@ -179,7 +180,8 @@ function failureText(data: Record<string, unknown> | null): string {
 }
 
 function refundText(data: Record<string, unknown> | null): string | null {
-  if (!data || typeof data.creditsReturned !== 'number' || !Number.isFinite(data.creditsReturned)) return null;
+  if (!data || data.code === 'storage_full') return null;
+  if (typeof data.creditsReturned !== 'number' || !Number.isFinite(data.creditsReturned)) return null;
   if (data.code !== 'refunded' && data.status !== 'refunded' && data.status !== 'failed') return null;
   return refundNotice(data.creditsReturned);
 }

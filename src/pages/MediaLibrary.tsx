@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Upload,
   FolderPlus,
@@ -45,11 +45,16 @@ import {
   useCreateFolder,
   useUploadAssets,
   useDeleteAsset,
+  useMediaStorage,
   useToggleFavorite,
   type MediaAsset,
 } from '@/hooks/useMediaLibrary';
+import { StorageFullNotice } from '@/components/billing/StorageFullNotice';
+import { isStorageFullMessage } from '@/lib/adStudio/uploads';
+import { MEDIA_STORAGE_BYTES, formatStorageAmount, formatStorageUsage, storageUpgradeLabel, type PlanSlug } from '@/services/billing/lockedPlan';
+import { usePlan } from '@/hooks/usePlan';
 import { cn } from '@/lib/utils';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 
 const formatBytes = (b: number) => {
   if (!b) return '0 KB';
@@ -58,8 +63,6 @@ const formatBytes = (b: number) => {
   const i = Math.floor(Math.log(b) / Math.log(k));
   return `${(b / Math.pow(k, i)).toFixed(b > k ? 1 : 0)} ${sizes[i]}`;
 };
-
-const STORAGE_QUOTA_BYTES = 100 * 1024 * 1024 * 1024; // 100 GB
 
 const typeIcon = (t: string) =>
   t === 'video' ? VideoIcon : t === 'audio' ? MusicIcon : t === 'image' ? ImageIcon : FileText;
@@ -194,6 +197,9 @@ const AssetCard: React.FC<{
 
 const MediaLibrary: React.FC = () => {
   const navigate = useNavigate();
+  const { currentPlan } = usePlan();
+  const plan = (currentPlan || 'free') as PlanSlug;
+  const storage = useMediaStorage();
   const { data: assets = [], isLoading, error, refetch } = useMediaAssets();
   const { data: folders = [] } = useMediaFolders();
   const createFolder = useCreateFolder();
@@ -211,6 +217,7 @@ const MediaLibrary: React.FC = () => {
   const [newFolderName, setNewFolderName] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [uploadBlocked, setUploadBlocked] = useState(false);
 
   const counts = useMemo(() => {
     return {
@@ -222,8 +229,17 @@ const MediaLibrary: React.FC = () => {
     };
   }, [assets]);
 
-  const storageUsed = useMemo(() => assets.reduce((s, a) => s + (a.file_size || 0), 0), [assets]);
-  const storagePct = Math.min(100, (storageUsed / STORAGE_QUOTA_BYTES) * 100);
+  const libraryBytes = useMemo(() => assets.reduce((s, a) => s + (a.file_size || 0), 0), [assets]);
+  const quotaBytes = storage.data?.quotaBytes ?? MEDIA_STORAGE_BYTES[plan];
+  const usedBytes = storage.data?.usedBytes ?? (storage.isError ? libraryBytes : null);
+  const uploadRefused = uploadBlocked || isStorageFullMessage(uploadAssets.error instanceof Error ? uploadAssets.error.message : '');
+  const underQuota = usedBytes != null && usedBytes < quotaBytes;
+  const storageFull = (usedBytes != null && usedBytes >= quotaBytes) || (uploadRefused && !underQuota);
+  const usageLabel = usedBytes == null ? 'Checking storage…' : formatStorageUsage(usedBytes, quotaBytes);
+  useEffect(() => {
+    if (usedBytes != null && usedBytes < quotaBytes) setUploadBlocked(false);
+  }, [usedBytes, quotaBytes]);
+  const usagePercent = usedBytes == null || quotaBytes <= 0 ? 0 : Math.min(100, (usedBytes / quotaBytes) * 100);
 
   const byType = useMemo(() => {
     const acc = { image: 0, video: 0, audio: 0, document: 0 };
@@ -258,7 +274,14 @@ const MediaLibrary: React.FC = () => {
 
   const handleFiles = (files: FileList | null) => {
     if (!files || files.length === 0) return;
-    uploadAssets.mutate({ files: Array.from(files), folder: activeFolder });
+    const incoming = Array.from(files);
+    const incomingBytes = incoming.reduce((sum, file) => sum + file.size, 0);
+    if (usedBytes != null && usedBytes + incomingBytes > quotaBytes) {
+      setUploadBlocked(true);
+      return;
+    }
+    setUploadBlocked(false);
+    uploadAssets.mutate({ files: incoming, folder: activeFolder });
   };
 
   return (
@@ -272,6 +295,24 @@ const MediaLibrary: React.FC = () => {
           <p className="text-sm text-muted-foreground mt-1">
             Manage all your images, videos, and audio files in one place.
           </p>
+          <div className="mt-3 max-w-xs" data-testid="media-storage-meter">
+            <div className="mb-1.5 flex items-center justify-between gap-3 text-xs text-muted-foreground">
+              <span className="font-medium text-foreground">{usageLabel}</span>
+            </div>
+            <div
+              className="h-1.5 overflow-hidden rounded-full bg-muted"
+              role="meter"
+              aria-label="Media storage used"
+              aria-valuemin={0}
+              aria-valuemax={quotaBytes}
+              aria-valuenow={Math.min(usedBytes ?? 0, quotaBytes)}
+            >
+              <div
+                className={cn('h-full rounded-full', storageFull ? 'bg-destructive' : 'bg-primary')}
+                style={{ width: `${usagePercent}%` }}
+              />
+            </div>
+          </div>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -309,6 +350,10 @@ const MediaLibrary: React.FC = () => {
           />
         </div>
       </div>
+
+      {storageFull && (
+        <StorageFullNotice plan={plan} />
+      )}
 
       {/* Mobile search */}
       <div className="relative md:hidden">
@@ -526,19 +571,21 @@ const MediaLibrary: React.FC = () => {
         <Card className="lg:col-span-2 p-5 border-border/60">
           <div className="flex items-center justify-between mb-3">
             <h3 className="font-semibold text-foreground">Storage Overview</h3>
-            <Button size="sm" variant="outline">
-              Upgrade
-            </Button>
+            {storageUpgradeLabel(plan) && (
+              <Button size="sm" variant="outline" asChild>
+                <Link to="/billing">{storageUpgradeLabel(plan)}</Link>
+              </Button>
+            )}
           </div>
           <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted">
-            <div className="bg-primary/100" style={{ width: `${(byType.image / storageUsed) * 100 || 0}%` }} />
-            <div className="bg-emerald-500" style={{ width: `${(byType.video / storageUsed) * 100 || 0}%` }} />
-            <div className="bg-pink-500" style={{ width: `${(byType.audio / storageUsed) * 100 || 0}%` }} />
-            <div className="bg-amber-500" style={{ width: `${(byType.document / storageUsed) * 100 || 0}%` }} />
+            <div className="bg-primary" style={{ width: `${(byType.image / libraryBytes) * 100 || 0}%` }} />
+            <div className="bg-emerald-500" style={{ width: `${(byType.video / libraryBytes) * 100 || 0}%` }} />
+            <div className="bg-pink-500" style={{ width: `${(byType.audio / libraryBytes) * 100 || 0}%` }} />
+            <div className="bg-amber-500" style={{ width: `${(byType.document / libraryBytes) * 100 || 0}%` }} />
           </div>
           <div className="flex items-center justify-between text-xs text-muted-foreground mt-2">
-            <span>{formatBytes(storageUsed)} of {formatBytes(STORAGE_QUOTA_BYTES)} used</span>
-            <span>{formatBytes(Math.max(0, STORAGE_QUOTA_BYTES - storageUsed))} available</span>
+            <span>{usedBytes == null ? 'Checking storage…' : formatStorageUsage(usedBytes, quotaBytes)}</span>
+            <span>{usedBytes == null ? '' : `${formatStorageAmount(Math.max(0, quotaBytes - usedBytes))} available`}</span>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5">
             {[
@@ -547,7 +594,7 @@ const MediaLibrary: React.FC = () => {
               { k: 'Audio', v: byType.audio, c: 'bg-pink-500', icon: MusicIcon },
               { k: 'Others', v: byType.document, c: 'bg-amber-500', icon: FileText },
             ].map((row) => {
-              const pct = storageUsed ? Math.round((row.v / storageUsed) * 100) : 0;
+              const pct = libraryBytes ? Math.round((row.v / libraryBytes) * 100) : 0;
               const Icon = row.icon;
               return (
                 <div key={row.k} className="flex items-center gap-2">
