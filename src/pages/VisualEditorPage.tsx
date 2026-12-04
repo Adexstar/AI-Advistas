@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { VisualEditorProvider, useVisualEditor } from '@/contexts/VisualEditorContext';
 import { Canvas as FabricCanvas, Rect, Circle as FCircle, Textbox, Shadow, FabricImage } from 'fabric';
 import { Button } from '@/components/ui/button';
@@ -70,6 +70,14 @@ import { speechProviders } from '@/components/visual-editor/speechProvider';
 import { AIStudioDock } from '@/components/visual-editor/studio/AIStudioDock';
 import { takePendingEditorUpload } from '@/lib/designHome';
 import { DesktopContextBar } from '@/components/visual-editor/DesktopContextBar';
+import {
+  attachFabricTextareaGuard,
+  bindCanvasScrollGuard,
+  isFabricText,
+  keyboardOcclusion,
+  lockEditorPageScroll,
+  settleFabricTextarea,
+} from '@/components/visual-editor/fabricTextareaGuard';
 
 function selectionMediaUrl(selected: any): string | null {
   if (!selected) return null;
@@ -849,11 +857,37 @@ const fitZoom = (isMobile: boolean, containerWidth: number, containerHeight: num
   const ref = useRef<HTMLCanvasElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const scrollLayerRef = useRef<HTMLDivElement>(null);
+  const textareaHostRef = useRef<HTMLDivElement>(null);
   const initialized = useRef(false);
   const [loading, setLoading] = useState(true);
+  const [keyboardInset, setKeyboardInset] = useState(0);
+  const editingRef = useRef(false);
+  const scrollLockRef = useRef({ editing: false, left: 0, user: false });
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
   const canvasRef = useRef<FabricCanvas | null>(null);
+
+  const syncEditingViewport = useCallback(() => {
+    const el = containerRef.current;
+    const vv = window.visualViewport;
+    let inset = 0;
+    if (el && editingRef.current && vv && vv.height > 0) {
+      inset = keyboardOcclusion({
+        containerBottom: el.getBoundingClientRect().bottom,
+        visualTop: vv.offsetTop,
+        visualHeight: vv.height,
+      });
+    }
+    setKeyboardInset((prev) => (prev === inset ? prev : inset));
+    const host = textareaHostRef.current;
+    const active = canvasRef.current?.getActiveObject() as { isEditing?: boolean } | undefined;
+    if (editingRef.current && host && active?.isEditing) {
+      settleFabricTextarea(active as Parameters<typeof settleFabricTextarea>[0], host, scrollLayerRef.current);
+    }
+  }, []);
+  const syncEditingViewportRef = useRef(syncEditingViewport);
+  syncEditingViewportRef.current = syncEditingViewport;
 
   useEffect(() => {
     onCanvasWrapperRef?.(wrapperRef.current);
@@ -915,6 +949,15 @@ const fitZoom = (isMobile: boolean, containerWidth: number, containerHeight: num
     });
     canvasRef.current = c;
 
+    const beginEdit = () => {
+      editingRef.current = true;
+      scrollLockRef.current.editing = true;
+      scrollLockRef.current.left = scrollLayerRef.current?.scrollLeft ?? 0;
+    };
+    const guardText = (target: any) => {
+      const host = textareaHostRef.current;
+      if (host && isFabricText(target)) attachFabricTextareaGuard(target, host, () => scrollLayerRef.current, beginEdit);
+    };
     c.on('object:added', (e: any) => {
       if (e.target) {
         e.target.set({
@@ -927,14 +970,26 @@ const fitZoom = (isMobile: boolean, containerWidth: number, containerHeight: num
           transparentCorners: false,
           padding: 2,
         });
+        guardText(e.target);
       }
+    });
+    c.on('text:editing:entered', () => {
+      editingRef.current = true;
+      scrollLockRef.current.editing = true;
+      scrollLockRef.current.left = scrollLayerRef.current?.scrollLeft ?? 0;
+      syncEditingViewportRef.current();
+    });
+    c.on('text:editing:exited', () => {
+      editingRef.current = false;
+      scrollLockRef.current.editing = false;
+      setKeyboardInset(0);
     });
 
     if (seedDefault) {
       // Empty canvas — welcome overlay shown in renderCanvas instead
     }
-    c.on('selection:created', (e: any) => onSelection(e.selected?.[0]));
-    c.on('selection:updated', (e: any) => onSelection(e.selected?.[0]));
+    c.on('selection:created', (e: any) => { guardText(e.selected?.[0]); onSelection(e.selected?.[0]); });
+    c.on('selection:updated', (e: any) => { guardText(e.selected?.[0]); onSelection(e.selected?.[0]); });
     c.on('selection:cleared', () => onSelection(null));
     onCanvasReady(c);
     setTimeout(() => setLoading(false), 150);
@@ -960,6 +1015,33 @@ const fitZoom = (isMobile: boolean, containerWidth: number, containerHeight: num
     return () => el.removeEventListener('wheel', onWheel);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onZoomChange]);
+
+  // Horizontal pans that the browser applies to reveal Fabric's textarea are
+  // not user pans. Touch, pointer, and wheel pans still update the scroll layer.
+  useEffect(() => {
+    const el = scrollLayerRef.current;
+    if (!el) return undefined;
+    return bindCanvasScrollGuard(el, scrollLockRef.current);
+  }, []);
+
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return undefined;
+    const onViewport = () => syncEditingViewportRef.current();
+    vv.addEventListener('resize', onViewport);
+    vv.addEventListener('scroll', onViewport);
+    return () => {
+      vv.removeEventListener('resize', onViewport);
+      vv.removeEventListener('scroll', onViewport);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const host = textareaHostRef.current;
+    const active = canvasRef.current?.getActiveObject() as { isEditing?: boolean } | undefined;
+    if (!host || !active?.isEditing) return;
+    settleFabricTextarea(active as Parameters<typeof settleFabricTextarea>[0], host, scrollLayerRef.current);
+  }, [keyboardInset, zoom]);
 
 
   const handleDoubleTap = useCallback((e: React.TouchEvent) => {
@@ -1006,15 +1088,20 @@ const fitZoom = (isMobile: boolean, containerWidth: number, containerHeight: num
       {/* Loading skeleton */}
       {loading && <CanvasStageSkeleton />}
       {/* Scroll layer: pans when the user zooms past fit, never clips the artboard. */}
-      <div className="absolute inset-0 overflow-auto">
+      <div ref={scrollLayerRef} className="absolute inset-0 overflow-auto">
         {/* Centering shell: grid + margin:auto centers the scaled footprint and,
             unlike place-items-center, never clips the top/left when it overflows. */}
         <div className="grid min-h-full min-w-full">
-          {/* Outer box carries the *scaled* footprint so layout/centering is correct at any zoom. */}
+          {/* Outer box carries the *scaled* footprint so layout/centering is correct at any zoom.
+              While the keyboard covers the artboard, pin it to the top and pad the bottom so the caret can scroll into view. */}
           <div
             className="relative shrink-0"
             style={{
-              margin: 'auto',
+              marginLeft: 'auto',
+              marginRight: 'auto',
+              marginTop: keyboardInset > 0 ? 0 : 'auto',
+              marginBottom: keyboardInset > 0 ? 0 : 'auto',
+              paddingBottom: keyboardInset > 0 ? keyboardInset : undefined,
               width: artboard.width * (zoom / 100),
               height: artboard.height * (zoom / 100),
             }}
@@ -1051,8 +1138,13 @@ const fitZoom = (isMobile: boolean, containerWidth: number, containerHeight: num
         </div>
       </div>
 
-
-
+      {/* Fabric's hidden textarea lives here, inside the visible viewport, never on document.body. */}
+      <div
+        ref={textareaHostRef}
+        data-fabric-textarea-host=""
+        className="pointer-events-none absolute inset-0 z-10 overflow-hidden"
+        aria-hidden
+      />
 
       {/* Per-layer image loading / failure state */}
       {(pendingImages.length > 0 || failedImages.length > 0) && (
@@ -2573,6 +2665,8 @@ const EditorInner: React.FC = () => {
       return false;
     }
   })());
+  useEffect(() => lockEditorPageScroll(), []);
+
   useEffect(() => {
     if (!studioBoot.current) return;
     setPanelCollapsed(false);
