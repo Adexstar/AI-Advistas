@@ -1,132 +1,150 @@
 import { Button } from '@/components/ui/button';
-import { ArrowRight, Menu, X } from 'lucide-react';
-import { useState } from 'react';
+import { Menu, X } from 'lucide-react';
+import { useEffect, useState, type MouseEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 
 const navigationLinks = [
-  { label: 'Product', href: '#features', detail: 'Operating lanes' },
-  { label: 'Workflow', href: '#workflow', detail: 'Brief to launch' },
-  { label: 'Pricing', href: '#pricing', detail: 'Plans for ad teams' },
-  { label: 'Why AdVista', href: '#about', detail: 'Why teams switch' },
+  { label: 'Product', href: '#features' },
+  { label: 'How it works', href: '#workflow' },
+  { label: 'Pricing', href: '#pricing' },
 ] as const;
+
+const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
 
 const Navigation = () => {
   const [isOpen, setIsOpen] = useState(false);
   const navigate = useNavigate();
   const { user, loading } = useAuth();
 
-  const appDestination = '/dashboard';
-
-  const handleAuthNavigation = () => {
-    if (user) {
-      navigate(appDestination);
-    } else {
-      navigate('/auth');
-    }
+  const goToWorkspace = () => {
+    navigate('/create');
     setIsOpen(false);
   };
 
-  const handleDashboardNavigation = () => {
-    navigate(appDestination);
+  const goToAuth = () => {
+    navigate('/auth');
     setIsOpen(false);
   };
 
-  const handleHomeNavigation = () => {
-    navigate('/');
+  const prefersReducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const onHomeClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    event.preventDefault();
+    setIsOpen(false);
+    window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+  };
+
+  const onSectionClick = () => {
     setIsOpen(false);
   };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const close = () => setIsOpen(false);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') close();
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('hashchange', close);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('hashchange', close);
+    };
+  }, [isOpen]);
+
+  const accountActions = loading ? (
+    <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-b-transparent" role="status" aria-label="Checking sign-in" />
+  ) : user ? (
+    <Button onClick={goToWorkspace} className="rounded-full px-5">Open workspace</Button>
+  ) : (
+    <>
+      <Button variant="ghost" className="rounded-full" onClick={goToAuth}>Sign in</Button>
+      <Button onClick={goToAuth} className="rounded-full px-5">Start free</Button>
+    </>
+  );
 
   return (
-    <nav className="fixed left-0 right-0 top-0 z-50 pt-6">
-      <div className="page-container relative">
-        <div className="flex h-16 w-full min-w-0 items-center gap-2 rounded-full border border-border bg-card/85 px-3 shadow-[0_20px_60px_rgba(15,23,42,0.12)] backdrop-blur-2xl md:h-[72px] md:px-4">
-          <button type="button" onClick={handleHomeNavigation} className="flex min-w-0 shrink-0 items-center gap-3 text-left">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-primary text-lg font-bold text-primary-foreground shadow-glow md:h-11 md:w-11">
-              A
-            </span>
-            <span className="hidden min-w-0 sm:block">
-              <span className="block truncate text-2xl font-bold tracking-[-0.04em] text-foreground">AdVista</span>
-              <span className="block truncate text-[11px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">Campaign Command Workspace</span>
-            </span>
-          </button>
+    <header className="fixed inset-x-0 top-0 z-50 border-b border-border bg-card/95 pt-[env(safe-area-inset-top)] backdrop-blur-md">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-[calc(0.75rem+env(safe-area-inset-top))] focus:z-[60] focus:rounded-full focus:bg-card focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-foreground"
+      >
+        Skip to content
+      </a>
+      <div className="page-container flex h-16 items-center gap-3">
+        <a href="/" onClick={onHomeClick} className={`flex min-w-0 items-center gap-2.5 rounded-full ${focusRing}`}>
+          <span className="landing-logo-mark" aria-hidden="true">
+            <img src="/brand/logo-transparent.png" alt="" width={675} height={474} />
+          </span>
+          <span className="truncate text-lg font-semibold tracking-tight text-foreground">AdVista</span>
+        </a>
 
-          <div className="hidden min-w-0 flex-1 items-center justify-center px-2 lg:flex">
-            <div className="flex max-w-full items-center gap-1 overflow-x-auto rounded-full border border-border/70 bg-secondary/55 p-1 [scrollbar-width:none]">
-              {navigationLinks.map((link) => (
-                <a key={link.label} href={link.href} className="shrink-0 rounded-full px-3 py-2 text-sm font-medium text-foreground/78 transition-all duration-200 hover:bg-primary/10 hover:text-primary hover:shadow-sm xl:px-4">
+        <nav aria-label="Primary" className="hidden min-w-0 flex-1 items-center justify-center md:flex">
+          <ul className="flex items-center gap-1">
+            {navigationLinks.map((link) => (
+              <li key={link.href}>
+                <a
+                  href={link.href}
+                  className={`rounded-full px-3 py-2 text-sm font-medium text-foreground hover:bg-secondary ${focusRing}`}
+                  onClick={onSectionClick}
+                >
                   {link.label}
                 </a>
-              ))}
-            </div>
-          </div>
+              </li>
+            ))}
+          </ul>
+        </nav>
 
-          <div className="hidden shrink-0 items-center gap-2 lg:flex xl:gap-3">
-            <div className="hidden rounded-full border border-border/70 bg-card/60 px-3 py-2 text-right xl:block">
-              <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted-foreground">Launch workflow</p>
-              <p className="text-sm font-medium text-foreground">Brief, creative, ops</p>
-            </div>
-            {loading ? (
-              <div className="h-6 w-6 animate-spin rounded-full border-b-2 border-primary"></div>
-            ) : user ? (
-              <>
-                <Button variant="ghost" className="rounded-full text-foreground/75 hover:bg-secondary/70 hover:text-foreground" onClick={handleDashboardNavigation}>Dashboard</Button>
-                <Button onClick={handleDashboardNavigation} className="rounded-full bg-gradient-primary px-5 text-primary-foreground shadow-glow hover:opacity-95">Open Workspace</Button>
-              </>
-            ) : (
-              <>
-                <Button variant="ghost" className="rounded-full text-foreground/75 hover:bg-secondary/70 hover:text-foreground" onClick={handleAuthNavigation}>Sign In</Button>
-                <Button onClick={handleAuthNavigation} className="rounded-full bg-gradient-primary text-primary-foreground shadow-glow">Get Started</Button>
-              </>
-            )}
-          </div>
-
-          <Button variant="ghost" size="icon" aria-expanded={isOpen} aria-label={isOpen ? 'Close navigation menu' : 'Open navigation menu'} className="ml-auto shrink-0 rounded-xl border border-border/70 bg-card/60 lg:hidden" onClick={() => setIsOpen((current) => !current)}>
-            {isOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-          </Button>
+        <div className="ml-auto hidden items-center gap-2 md:flex">
+          {accountActions}
         </div>
 
-        {isOpen && (
-          <div className="pt-3 lg:hidden">
-            <div className="space-y-4 rounded-2xl border border-border/70 bg-card p-4 shadow-card">
-              <div className="rounded-xl border border-border/70 bg-card/85 p-4">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-muted-foreground">Public chrome</p>
-                <p className="mt-2 text-lg font-semibold text-foreground">Built for launch teams</p>
-                <p className="mt-2 text-sm leading-6 text-muted-foreground">Move from the product story into the workspace without the mobile nav feeling like an afterthought.</p>
-              </div>
-
-              <div className="grid gap-2">
-                {navigationLinks.map((link) => (
-                  <a key={link.label} href={link.href} className="flex items-center justify-between rounded-xl border border-border/70 bg-card/60 px-4 py-3 text-left transition-all duration-200 hover:border-primary/20 hover:bg-primary/10" onClick={() => setIsOpen(false)}>
-                    <div>
-                      <p className="text-sm font-medium text-foreground">{link.label}</p>
-                      <p className="text-xs text-muted-foreground">{link.detail}</p>
-                    </div>
-                    <ArrowRight className="h-4 w-4 text-muted-foreground" />
-                  </a>
-                ))}
-              </div>
-
-              <div className="grid gap-2 pt-1">
-                {loading ? (
-                  <div className="mx-auto h-6 w-6 animate-spin rounded-full border-b-2 border-primary"></div>
-                ) : user ? (
-                  <>
-                    <Button variant="ghost" className="rounded-full border border-border/70 bg-card/60" onClick={handleDashboardNavigation}>Dashboard</Button>
-                    <Button onClick={handleDashboardNavigation} className="rounded-full bg-gradient-primary text-primary-foreground shadow-glow">Open Workspace</Button>
-                  </>
-                ) : (
-                  <>
-                    <Button variant="ghost" className="rounded-full border border-border/70 bg-card/60" onClick={handleAuthNavigation}>Sign In</Button>
-                    <Button onClick={handleAuthNavigation} className="rounded-full bg-gradient-primary text-primary-foreground shadow-glow">Get Started</Button>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
+        <div className="ml-auto flex items-center gap-2 md:hidden">
+          {!loading && !user && (
+            <Button onClick={goToAuth} size="sm" className="rounded-full px-4">Start free</Button>
+          )}
+          {!loading && user && (
+            <Button onClick={goToWorkspace} size="sm" className="rounded-full px-4">Open workspace</Button>
+          )}
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-expanded={isOpen}
+            aria-controls="landing-menu"
+            aria-label={isOpen ? 'Close menu' : 'Open menu'}
+            className="rounded-full border border-border"
+            onClick={() => setIsOpen((current) => !current)}
+          >
+            {isOpen ? <X className="h-5 w-5" aria-hidden="true" /> : <Menu className="h-5 w-5" aria-hidden="true" />}
+          </Button>
+        </div>
       </div>
-    </nav>
+
+      {isOpen && (
+        <nav id="landing-menu" aria-label="Mobile" className="border-t border-border bg-card md:hidden">
+          <ul className="page-container space-y-1 py-3">
+            {navigationLinks.map((link) => (
+              <li key={link.href}>
+                <a
+                  href={link.href}
+                  className={`block rounded-2xl px-3 py-3 text-base font-medium text-foreground hover:bg-secondary ${focusRing}`}
+                  onClick={onSectionClick}
+                >
+                  {link.label}
+                </a>
+              </li>
+            ))}
+            {!loading && !user && (
+              <li className="pt-2">
+                <Button variant="outline" className="w-full rounded-full" onClick={goToAuth}>Sign in</Button>
+              </li>
+            )}
+          </ul>
+        </nav>
+      )}
+    </header>
   );
 };
 

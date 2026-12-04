@@ -1,108 +1,249 @@
-import { useEffect } from "react";
-import { motion } from "framer-motion";
+import { useEffect, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { useAuth } from "@/hooks/useAuth";
 import { PLAN_CARDS } from "@/services/billing/planCards";
+import { ALLOWANCES, IMAGE_CREDITS } from "@/services/billing/lockedPlan";
 import Navigation from "@/components/Navigation";
 import { RouteLoadingScreen } from "@/components/ui/loading";
 import Footer from "@/components/Footer";
-import {
-  ArrowRight,
-  BarChart3,
-  Bot,
-  CheckCircle2,
-  LayoutTemplate,
-  LibraryBig,
-  Rocket,
-  ShieldCheck,
-  Target,
-  WandSparkles,
-  Workflow,
-} from "lucide-react";
+import { Check, Clock, ImageIcon, LayoutTemplate, Pause } from "lucide-react";
+import { cn } from "@/lib/utils";
 
-const operatingLanes = [
+const PAGE_TITLE = "AdVista — Create, edit, and run ad campaigns";
+const PAGE_DESCRIPTION = "Create ad images and short videos, refine them in the editor, and keep the campaign in one place. Launching to a social network is coming soon. Start free with 100 credits.";
+
+/**
+ * Real screenshots replace these labelled previews.
+ * Set a public path, for example "/screenshots/create-image.png".
+ */
+const SCREENSHOTS: {
+  hero: string | null;
+  create: string | null;
+  edit: string | null;
+  launch: string | null;
+  run: string | null;
+} = {
+  hero: null,
+  create: null,
+  edit: null,
+  launch: null,
+  run: null,
+};
+
+const typicalImageCredits = IMAGE_CREDITS.flux;
+const typicalImageLine = typicalImageCredits === 1
+  ? "A typical image uses 1 credit."
+  : `A typical image uses ${typicalImageCredits} credits.`;
+
+const proofPoints = [
   {
-    title: "Go from offer to draft fast",
-    description: "Start with AI, templates, or scratch and move into one campaign editor instead of juggling separate creation tools.",
-    icon: WandSparkles,
+    title: "Create the ad",
+    detail: `Image from text, video from a photo, copy without credits. ${typicalImageLine}`,
   },
   {
-    title: "Reuse creative that already works",
-    description: "Browse proven layouts, save favorites, reopen recent picks, and customize winning structures without rebuilding from zero.",
-    icon: LibraryBig,
+    title: "Edit it",
+    detail: "Visual editor, AI Studio, and a template library.",
   },
   {
-    title: "Operate campaigns from the same room",
-    description: "Pause, duplicate, export, and adjust campaigns from an operations surface designed for real daily ad decisions.",
-    icon: Workflow,
+    title: "Run it",
+    detail: "Pause, duplicate, status, and suggestions from your own numbers.",
+  },
+] as const;
+
+const features = [
+  {
+    key: "create" as const,
+    title: "Create",
+    soon: false,
+    description: `Make an image from a description, or a short video from a photo. Write the headline and body without using credits. You choose Good, Better or Best. There is no text-to-video. A typical image costs ${typicalImageCredits === 1 ? "1 credit" : `${typicalImageCredits} credits`}.`,
+    alt: "Creating an image from a description, a short video from a photo, and ad copy.",
+    icon: ImageIcon,
+  },
+  {
+    key: "edit" as const,
+    title: "Edit",
+    soon: false,
+    description: "Open the result in the visual editor, including AI Studio, or start from a template. Adjust the layout and the words, then keep the creative on the campaign.",
+    alt: "The visual editor, a template, and the creative kept on its campaign.",
+    icon: LayoutTemplate,
+  },
+  {
+    key: "launch" as const,
+    title: "Launch",
+    soon: true,
+    description: "You can save a publishing job on the campaign. AdVista does not send the ad to a social network yet, and there is no sign-in to an ad account.",
+    alt: "A publishing job saved on a campaign. Sending the ad is coming soon.",
+    icon: Clock,
+  },
+  {
+    key: "run" as const,
+    title: "Run and improve",
+    soon: false,
+    description: "Pause a campaign, duplicate it, or change its status. Read the analytics stored on it. The AI Assistant suggests a next step from those numbers and the choices you have already made. Accepting a suggestion does not change the campaign. Keep files in the media library.",
+    alt: "Campaign status, stored analytics, and an AI Assistant suggestion.",
+    icon: Pause,
   },
 ] as const;
 
 const workflowSteps = [
   {
-    step: "01",
-    title: "Start with the right amount of structure",
-    description: "Use AI draft, a reusable template, or manual setup depending on how close the campaign is to launch.",
+    title: "Create the ad",
+    description: "Describe an image, or add a photo for a short video. Write the headline and body. Ad copy does not use credits. Text alone cannot make a video.",
   },
   {
-    step: "02",
-    title: "Refine the campaign in one editor",
-    description: "Work through offer, creative, audience, and review with a guided flow that keeps the launch context intact.",
+    title: "Refine it in the editor",
+    description: "Open the visual editor, including AI Studio, or start from a template. Keep the creative on the campaign.",
   },
   {
-    step: "03",
-    title: "Launch and manage from the workspace",
-    description: "Revisit saved templates, keep an eye on performance, and make the next campaign move without switching mental models.",
+    title: "Run the campaign",
+    description: "Pause it, duplicate it, or change its status. Read the analytics stored on it. The AI Assistant suggests a next step from those numbers and the choices you have already made.",
+  },
+  {
+    title: "Launch is coming soon",
+    description: "You can save a publishing job on the campaign. AdVista does not send the ad to a social network yet.",
   },
 ] as const;
 
-const proofPoints = [
-  {
-    value: "AI, templates, or scratch",
-    label: "Choose the fastest way to start the next campaign",
-  },
-  {
-    value: "One campaign editor",
-    label: "Offer, creative, audience, and review stay connected",
-  },
-  {
-    value: "Built-in operations",
-    label: "Pause, duplicate, and status control from one surface",
-  },
-] as const;
+const sectionClass = "scroll-mt-[calc(5.25rem+env(safe-area-inset-top))] py-16 md:py-24";
 
-const plans = PLAN_CARDS.map((plan) => ({
-  name: plan.name,
-  price: plan.priceLabel,
-  description: plan.description,
-  features: plan.features,
-  emphasis: plan.popular,
-}));
+function PreviewSlot({
+  src,
+  alt,
+  children,
+  className,
+}: {
+  src: string | null;
+  alt: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  if (src) {
+    return (
+      <img
+        src={src}
+        alt={alt}
+        className={cn("aspect-video w-full rounded-2xl border border-border bg-card object-cover", className)}
+      />
+    );
+  }
+
+  return (
+    <div className={cn("rounded-2xl border border-border bg-secondary/70", className)} aria-hidden="true">
+      <p className="px-4 pt-3 text-xs font-medium text-muted-foreground">Product preview</p>
+      <div className="p-4 pt-3">{children}</div>
+    </div>
+  );
+}
+
+function QualityChips() {
+  return (
+    <div className="flex flex-wrap gap-2">
+      <span className="rounded-full bg-primary px-3 py-1 text-xs font-medium text-primary-foreground">Good</span>
+      <span className="rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-foreground">Better</span>
+      <span className="rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-foreground">Best</span>
+    </div>
+  );
+}
+
+function HeroPreview() {
+  return (
+    <PreviewSlot
+      src={SCREENSHOTS.hero}
+      alt="Product preview of creating an ad, editing it, and keeping the campaign in one place."
+      className="landing-rise bg-card p-1 shadow-soft"
+    >
+      <div className="space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-sm font-semibold text-foreground">Create</p>
+          <p className="text-xs text-muted-foreground">You choose the quality</p>
+        </div>
+        <div className="grid grid-cols-3 rounded-full bg-background p-1 text-center text-sm">
+          <span className="rounded-full bg-card py-1.5 font-medium text-foreground shadow-sm">Image</span>
+          <span className="py-1.5 text-muted-foreground">Video</span>
+          <span className="py-1.5 text-muted-foreground">Ad copy</span>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
+          <div className="hidden min-h-36 items-center justify-center rounded-2xl border border-dashed border-border bg-background px-4 text-center text-sm text-muted-foreground sm:flex">
+            Image appears here
+          </div>
+          <div className="space-y-3">
+            <div>
+              <p className="text-xs font-medium text-muted-foreground">Prompt</p>
+              <p className="mt-1 rounded-xl border border-border bg-background px-3 py-3 text-sm text-muted-foreground">
+                Describe the image
+              </p>
+            </div>
+            <div>
+              <p className="text-xs font-medium text-muted-foreground">Quality</p>
+              <div className="mt-2">
+                <QualityChips />
+              </div>
+            </div>
+          </div>
+        </div>
+        <div className="grid gap-2 border-t border-border pt-3 text-sm leading-6 text-muted-foreground sm:grid-cols-2">
+          <p>{typicalImageLine}</p>
+          <p>Video needs a photo. Ad copy is free.</p>
+          <p>Editor, template, or campaign.</p>
+          <p>Launch to a network: coming soon.</p>
+        </div>
+      </div>
+    </PreviewSlot>
+  );
+}
+
+function FeaturePreview({ featureKey }: { featureKey: (typeof features)[number]["key"] }) {
+  if (featureKey === "create") {
+    return (
+      <div className="space-y-3">
+        <p className="rounded-xl border border-border bg-card px-3 py-3 text-sm text-muted-foreground">Describe the image, or add a photo</p>
+        <QualityChips />
+        <p className="text-xs text-muted-foreground">There is no text-to-video. Ad copy does not use credits.</p>
+      </div>
+    );
+  }
+  if (featureKey === "edit") {
+    return (
+      <div className="space-y-2">
+        <p className="rounded-xl border border-border bg-card px-3 py-2 text-sm font-medium text-foreground">Visual editor</p>
+        <p className="rounded-xl border border-border bg-card px-3 py-2 text-sm text-muted-foreground">Template, then the campaign</p>
+        <p className="text-xs text-muted-foreground">AI Studio sits in the editor.</p>
+      </div>
+    );
+  }
+  if (featureKey === "launch") {
+    return (
+      <div className="space-y-2">
+        <p className="rounded-xl border border-border bg-card px-3 py-2 text-sm font-medium text-foreground">Publishing job</p>
+        <p className="rounded-xl border border-border bg-card px-3 py-2 text-sm text-muted-foreground">Saved on the campaign</p>
+        <p className="text-xs font-medium text-foreground">Coming soon. Not sent.</p>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      <p className="rounded-xl border border-border bg-card px-3 py-2 text-sm font-medium text-foreground">Pause, duplicate, status</p>
+      <p className="rounded-xl border border-border bg-card px-3 py-2 text-sm text-muted-foreground">Analytics stored on the campaign</p>
+      <p className="text-xs text-muted-foreground">AI Assistant suggestion. Media library.</p>
+    </div>
+  );
+}
 
 const Index = () => {
   const { user, loading } = useAuth();
   const navigate = useNavigate();
+  const signedIn = Boolean(user) && !loading;
+  const freeCredits = ALLOWANCES.free.month.toLocaleString("en-GB");
 
   const handlePrimaryAction = () => {
-    if (user && !loading) {
-      navigate("/create");
-      return;
-    }
-
-    navigate("/auth");
+    navigate(signedIn ? "/create" : "/auth");
   };
 
-  const handleSecondaryAction = () => {
-    if (user && !loading) {
-      navigate("/create");
-      return;
-    }
-
-    const pricingSection = document.getElementById("pricing");
-    pricingSection?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const planLabel = (planKey: string, name: string) => {
+    if (signedIn) return "Open workspace";
+    if (planKey === "free") return "Start free";
+    return `Choose ${name}`;
   };
 
   useEffect(() => {
@@ -111,373 +252,211 @@ const Index = () => {
     }
   }, [user, loading, navigate]);
 
+  useEffect(() => {
+    const root = document.documentElement;
+    const previousPadding = root.style.scrollPaddingTop;
+    const previousScheme = root.style.colorScheme;
+    root.style.scrollPaddingTop = "calc(5.25rem + env(safe-area-inset-top))";
+    root.style.colorScheme = "light";
+    document.title = PAGE_TITLE;
+    const description = document.querySelector('meta[name="description"]');
+    const previousDescription = description?.getAttribute("content");
+    description?.setAttribute("content", PAGE_DESCRIPTION);
+    return () => {
+      root.style.scrollPaddingTop = previousPadding;
+      root.style.colorScheme = previousScheme;
+      if (previousDescription) description?.setAttribute("content", previousDescription);
+    };
+  }, []);
+
   if (loading) return <RouteLoadingScreen />;
 
   return (
-    <div className="page-aura min-h-screen bg-background">
+    <div className="landing-shell min-h-screen">
       <Navigation />
 
-      <main className="relative">
-        <section className="relative overflow-hidden px-4 pb-20 pt-28 md:px-6 lg:px-8 lg:pb-28 lg:pt-32">
-          <div className="absolute inset-0">
-            <div className="hero-grid absolute inset-x-0 top-0 h-[560px] opacity-40" />
-            <div className="absolute left-[-8%] top-10 h-80 w-80 rounded-full bg-primary/20 blur-3xl" />
-            <div className="absolute right-[-6%] top-20 h-96 w-96 rounded-full bg-primary-glow/25 blur-3xl" />
-            <div className="absolute bottom-6 left-1/3 h-64 w-64 rounded-full bg-primary/15 blur-3xl" />
-          </div>
-
-          <div className="page-container relative grid gap-12 px-0 lg:grid-cols-[minmax(0,1.15fr)_minmax(360px,0.85fr)] lg:items-center">
-            <motion.div
-              initial={{ opacity: 0, y: 24 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.6 }}
-              className="space-y-8"
-            >
-              <Badge variant="outline" className="max-w-full whitespace-normal rounded-full border-primary/20 bg-card/80 px-4 py-2 text-center text-[11px] uppercase tracking-[0.18em] text-primary shadow-sm backdrop-blur sm:tracking-[0.24em]">
-                Ads workspace for launch teams
-              </Badge>
-
-              <div className="space-y-5">
-                <h1 className="max-w-4xl text-[clamp(2rem,1.4rem+4vw,4.5rem)] font-semibold leading-[1.02] tracking-[-0.04em] text-foreground">
-                  Create, customize, and operate campaigns from one calmer command system.
-                </h1>
-                <p className="max-w-2xl text-lg leading-8 text-muted-foreground">
-                  AdVista brings AI draft generation, reusable creative systems, guided editing, and day-to-day campaign operations into one workflow built for teams that ship ads often.
-                </p>
-              </div>
-
-              <div className="flex flex-col gap-3 sm:flex-row">
-                <Button size="lg" className="rounded-full px-7" onClick={handlePrimaryAction} disabled={loading}>
-                  {loading ? "Loading..." : user ? "Open Workspace" : "Start Free"}
-                  <ArrowRight className="ml-2 h-4 w-4" />
+      <main id="main">
+        <section className="relative pb-16 pt-[calc(7.5rem+env(safe-area-inset-top))] md:pb-24">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-[32rem] bg-[radial-gradient(ellipse_at_top,hsl(250_89%_65%/0.16),transparent_62%)]"
+          />
+          <div className="page-container relative grid items-center gap-10 lg:grid-cols-[minmax(0,1.05fr)_minmax(20rem,0.95fr)] lg:gap-16">
+            <div className="landing-rise max-w-2xl">
+              <p className="text-sm font-medium text-accent-foreground">Create, edit, and run the campaign</p>
+              <h1 className="mt-4 text-4xl font-semibold leading-[1.1] tracking-tight text-foreground sm:text-5xl lg:text-6xl">
+                Create, edit, and run ad campaigns in one place.
+              </h1>
+              <p className="mt-5 max-w-2xl text-base leading-relaxed text-muted-foreground md:text-lg">
+                Make an image from a description, or a short video from a photo, and write the ad copy without using credits. Refine it in the visual editor, or start from a template, and keep it on a campaign you can pause, duplicate, and check. Sending the finished ad to a social network is coming soon.
+              </p>
+              <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+                <Button size="lg" className="rounded-full px-7" onClick={handlePrimaryAction}>
+                  {signedIn ? "Open workspace" : "Start free"}
                 </Button>
-                <Button size="lg" variant="outline" className="rounded-full px-7" onClick={handleSecondaryAction}>
-                  {user ? "Create a Campaign" : "See Plans"}
-                </Button>
+                <a
+                  href="#pricing"
+                  className={cn(buttonVariants({ variant: "outline", size: "lg" }), "rounded-full px-7")}
+                >
+                  See plans
+                </a>
               </div>
-
-              <div className="grid gap-3 sm:grid-cols-3">
+              <ul className="mt-10 grid gap-6 border-t border-border pt-6 sm:grid-cols-3">
                 {proofPoints.map((point) => (
-                  <div key={point.value} className="surface-panel surface-outline rounded-3xl p-4">
-                    <p className="text-sm font-semibold text-foreground">{point.value}</p>
-                    <p className="mt-1 text-sm leading-6 text-muted-foreground">{point.label}</p>
-                  </div>
+                  <li key={point.title}>
+                    <p className="text-sm font-semibold text-foreground">{point.title}</p>
+                    <p className="mt-1 text-sm leading-6 text-muted-foreground">{point.detail}</p>
+                  </li>
                 ))}
-              </div>
-            </motion.div>
-
-            <motion.div
-              initial={{ opacity: 0, y: 24 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.7, delay: 0.1 }}
-              className="relative"
-            >
-              <div className="surface-outline overflow-hidden rounded-[32px] bg-gradient-hero p-[1px] shadow-soft">
-                <div className="hero-grid rounded-[31px] border border-white/10 bg-[hsl(213_13%_11%/.92)] p-5 text-white backdrop-blur-xl">
-                <div className="mb-4 flex items-center justify-between">
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-[0.2em] text-white/55">Command surface</p>
-                    <h2 className="mt-1 text-2xl font-semibold text-white">From brief to live campaign</h2>
-                  </div>
-                  <Badge className="rounded-full border border-white/15 bg-white/10 text-white">Illustration</Badge>
-                </div>
-
-                <div className="space-y-4">
-                  <Card className="border-white/10 bg-white/10 shadow-none backdrop-blur">
-                    <CardContent className="flex items-start gap-4 p-4">
-                      <div className="shrink-0 rounded-2xl bg-white/12 p-3 text-primary shadow-sm">
-                        <Bot className="h-5 w-5" />
-                      </div>
-                      <div className="min-w-0 space-y-1">
-                        <p className="font-medium text-white">Campaign brief, already moving</p>
-                        <p className="text-sm leading-6 text-white/68">Offer, audience, and message stay on the brief you write. The form starts empty until you fill it.</p>
-                      </div>
-                    </CardContent>
-                  </Card>
-
-                  <Card className="border-white/10 bg-card shadow-none">
-                    <CardContent className="grid gap-3 p-4 sm:grid-cols-2">
-                      <div className="rounded-2xl border border-primary/10 bg-secondary/40 p-4">
-                        <p className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Creative library</p>
-                        <p className="mt-2 text-lg font-semibold">Saved and reusable</p>
-                        <p className="mt-2 text-sm leading-6 text-muted-foreground">Pin reliable systems and reopen proven creative faster than rebuilding another layout.</p>
-                      </div>
-                      <div className="rounded-2xl border border-primary/10 bg-secondary/40 p-4">
-                        <p className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Campaign ops</p>
-                        <p className="mt-2 text-lg font-semibold">Faster decisions</p>
-                        <p className="mt-2 text-sm leading-6 text-muted-foreground">Pause, duplicate, export, and update statuses from one surface built for daily ad work.</p>
-                      </div>
-                    </CardContent>
-                  </Card>
-
-                  <Card className="border-white/0 bg-gradient-primary text-primary-foreground shadow-none">
-                    <CardContent className="grid gap-3 p-4 sm:grid-cols-3">
-                      <div>
-                        <p className="text-xs uppercase tracking-[0.18em] text-primary-foreground/70">Workflow</p>
-                        <p className="mt-2 text-2xl font-semibold">3 paths</p>
-                      </div>
-                      <div>
-                        <p className="text-xs uppercase tracking-[0.18em] text-primary-foreground/70">Editor</p>
-                        <p className="mt-2 text-2xl font-semibold">4 steps</p>
-                      </div>
-                      <div>
-                        <p className="text-xs uppercase tracking-[0.18em] text-primary-foreground/70">Ops</p>
-                        <p className="mt-2 text-2xl font-semibold">1 surface</p>
-                      </div>
-                    </CardContent>
-                  </Card>
-                </div>
-                </div>
-              </div>
-            </motion.div>
+              </ul>
+            </div>
+            <HeroPreview />
           </div>
         </section>
 
-        <section id="features" className="px-4 py-20 md:px-6 lg:px-8">
-          <div className="page-container space-y-10 px-0">
-            <div className="max-w-3xl space-y-3">
-              <Badge variant="outline" className="rounded-full border-border/80 bg-background/80 px-4 py-2 text-[11px] uppercase tracking-[0.22em] text-muted-foreground">
-                Operating lanes
-              </Badge>
-              <h2 className="text-4xl font-semibold tracking-[-0.03em] text-foreground md:text-5xl">
-                Everything your ad team needs to move from brief to creative to launch.
+        <section id="features" className={`${sectionClass} border-y border-border bg-card`}>
+          <div className="page-container">
+            <div className="max-w-2xl">
+              <p className="text-sm font-medium text-accent-foreground">What you can do</p>
+              <h2 className="mt-3 text-3xl font-semibold tracking-tight text-foreground md:text-4xl">
+                Create, edit, launch, and improve.
               </h2>
-              <p className="text-lg leading-8 text-muted-foreground">
-                The product is organized around one operating loop: generate direction, shape the creative, reuse what works, and manage the account from the same workspace.
+              <p className="mt-4 text-base leading-relaxed text-muted-foreground md:text-lg">
+                Four parts of the same workspace. Launch is marked Coming soon, because sending an ad to a network is not connected yet. You choose Good, Better or Best. You never have to pick a model.
               </p>
             </div>
-
-            <div className="grid gap-5 lg:grid-cols-3">
-              {operatingLanes.map((lane, index) => {
-                const Icon = lane.icon;
-
+            <div className="mt-10 grid gap-6 md:grid-cols-2">
+              {features.map((feature) => {
+                const Icon = feature.icon;
                 return (
-                  <motion.div
-                    key={lane.title}
-                    initial={{ opacity: 0, y: 24 }}
-                    whileInView={{ opacity: 1, y: 0 }}
-                    viewport={{ once: true, amount: 0.2 }}
-                    transition={{ duration: 0.5, delay: index * 0.08 }}
-                  >
-                    <Card className="surface-panel surface-outline h-full rounded-[28px] transition-transform duration-200 hover:-translate-y-1 hover:shadow-soft">
-                      <CardHeader className="space-y-4">
-                        <div className="w-fit rounded-2xl bg-gradient-primary p-3 text-white shadow-glow">
-                          <Icon className="h-5 w-5" />
-                        </div>
-                        <CardTitle className="text-2xl tracking-[-0.02em]">{lane.title}</CardTitle>
-                        <CardDescription className="text-sm leading-7 text-muted-foreground">
-                          {lane.description}
-                        </CardDescription>
-                      </CardHeader>
-                    </Card>
-                  </motion.div>
+                  <article key={feature.key} className="flex flex-col rounded-3xl border border-border bg-background p-5 sm:p-6">
+                    <PreviewSlot src={SCREENSHOTS[feature.key]} alt={feature.alt}>
+                      <FeaturePreview featureKey={feature.key} />
+                    </PreviewSlot>
+                    <div className="mt-5 flex items-start gap-3">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-accent text-accent-foreground">
+                        <Icon className="h-5 w-5" aria-hidden="true" />
+                      </span>
+                      <div>
+                        <h3 className="text-xl font-semibold text-foreground">{feature.title}</h3>
+                        {feature.soon ? (
+                          <p className="mt-2 inline-flex rounded-full bg-secondary px-3 py-1 text-xs font-medium text-foreground">Coming soon</p>
+                        ) : null}
+                        <p className="mt-2 text-base leading-relaxed text-muted-foreground">{feature.description}</p>
+                      </div>
+                    </div>
+                  </article>
                 );
               })}
             </div>
           </div>
         </section>
 
-        <section id="workflow" className="px-4 py-20 md:px-6 lg:px-8">
-          <div className="page-container grid gap-10 px-0 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:items-start">
-            <div className="surface-panel surface-outline rounded-[32px] p-8 space-y-4">
-              <Badge variant="outline" className="rounded-full border-border/80 bg-background/80 px-4 py-2 text-[11px] uppercase tracking-[0.22em] text-muted-foreground">
-                How it works
-              </Badge>
-              <h2 className="text-4xl font-semibold tracking-[-0.03em] text-foreground md:text-5xl">
-                A clearer route from first idea to live campaign.
+        <section id="workflow" className={sectionClass}>
+          <div className="page-container grid gap-10 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-16">
+            <div className="max-w-xl">
+              <p className="text-sm font-medium text-accent-foreground">How it works</p>
+              <h2 className="mt-3 text-3xl font-semibold tracking-tight text-foreground md:text-4xl">
+                From an idea to a campaign you can keep.
               </h2>
-              <p className="text-lg leading-8 text-muted-foreground">
-                No vague product story. Each step maps to the actual way performance teams draft, customize, and operate campaigns inside the workspace.
+              <p className="mt-4 text-base leading-relaxed text-muted-foreground md:text-lg">
+                You can try the flow on the free plan. No paid plan is required to look around. The last step is not live yet.
               </p>
             </div>
-
-            <div className="space-y-4">
+            <ol className="space-y-6">
               {workflowSteps.map((step, index) => (
-                <motion.div
-                  key={step.step}
-                  initial={{ opacity: 0, x: 24 }}
-                  whileInView={{ opacity: 1, x: 0 }}
-                  viewport={{ once: true, amount: 0.2 }}
-                  transition={{ duration: 0.45, delay: index * 0.08 }}
-                >
-                  <Card className="surface-panel surface-outline rounded-[28px]">
-                    <CardContent className="flex gap-4 p-5">
-                      <div className="min-w-[72px] rounded-2xl bg-gradient-primary px-3 py-4 text-center text-sm font-semibold tracking-[0.2em] text-white shadow-glow">
-                        {step.step}
-                      </div>
-                      <div className="space-y-2">
-                        <h3 className="text-xl font-semibold text-foreground">{step.title}</h3>
-                        <p className="text-sm leading-7 text-muted-foreground">{step.description}</p>
-                      </div>
-                    </CardContent>
-                  </Card>
-                </motion.div>
+                <li key={step.title} className="flex gap-4 rounded-3xl border border-border bg-card p-5">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-semibold text-primary-foreground">
+                    {index + 1}
+                  </span>
+                  <div>
+                    <h3 className="text-xl font-semibold text-foreground">{step.title}</h3>
+                    <p className="mt-2 text-base leading-relaxed text-muted-foreground">{step.description}</p>
+                  </div>
+                </li>
               ))}
-            </div>
+            </ol>
           </div>
         </section>
 
-        <section id="about" className="px-4 py-20 md:px-6 lg:px-8">
-          <div className="page-container space-y-10 px-0">
-            <div className="max-w-3xl space-y-3">
-              <Badge variant="outline" className="rounded-full border-border/80 bg-background/80 px-4 py-2 text-[11px] uppercase tracking-[0.22em] text-muted-foreground">
-                Why teams switch
-              </Badge>
-              <h2 className="text-4xl font-semibold tracking-[-0.03em] text-foreground md:text-5xl">
-                Built for ad teams that need speed without losing campaign control.
+        <section id="pricing" className={`${sectionClass} border-y border-border bg-card`}>
+          <div className="page-container">
+            <div className="max-w-2xl">
+              <p className="text-sm font-medium text-accent-foreground">Pricing</p>
+              <h2 className="mt-3 text-3xl font-semibold tracking-tight text-foreground md:text-4xl">
+                Simple plans, with credits you can see.
               </h2>
-              <p className="text-lg leading-8 text-muted-foreground">
-                The goal is not to add more surfaces. It is to keep creative decisions, launch setup, and performance follow-up close enough that teams stop losing context.
+              <p className="mt-4 text-base leading-relaxed text-muted-foreground md:text-lg">
+                Every plan has a monthly credit allowance and a daily cap. Images and videos share the same credits. Ad copy is always free. Video is charged per second, and quality is Good, Better or Best.
               </p>
             </div>
-
-            <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(320px,0.9fr)]">
-              <Card className="surface-panel surface-outline rounded-[32px]">
-                <CardHeader>
-                  <CardTitle className="text-2xl tracking-[-0.02em]">What teams get</CardTitle>
-                </CardHeader>
-                <CardContent className="grid gap-4 md:grid-cols-2">
-                  {[
-                    {
-                      title: "Fewer restarts",
-                      description: "Create-flow session state keeps progress alive between entry, editor, and refresh.",
-                      icon: ShieldCheck,
-                    },
-                    {
-                      title: "Better launch confidence",
-                      description: "Step-based editor review and preview approval make the last mile more intentional.",
-                      icon: CheckCircle2,
-                    },
-                    {
-                      title: "Faster creative reuse",
-                      description: "Library favorites and recent-use groupings make high-performing templates easier to reopen.",
-                      icon: LayoutTemplate,
-                    },
-                    {
-                      title: "More usable insights",
-                      description: "The workspace shell and command center push next actions forward instead of burying them.",
-                      icon: BarChart3,
-                    },
-                  ].map((item) => {
-                    const Icon = item.icon;
-
-                    return (
-                      <div key={item.title} className="rounded-3xl border border-primary/10 bg-secondary/25 p-4 shadow-sm">
-                        <div className="mb-3 w-fit rounded-2xl bg-gradient-primary p-3 text-white shadow-glow">
-                          <Icon className="h-5 w-5" />
-                        </div>
-                        <h3 className="text-lg font-semibold text-foreground">{item.title}</h3>
-                        <p className="mt-2 text-sm leading-7 text-muted-foreground">{item.description}</p>
-                      </div>
-                    );
-                  })}
-                </CardContent>
-              </Card>
-
-              <Card className="surface-outline rounded-[32px] border-0 bg-gradient-hero text-foreground shadow-soft">
-                <CardHeader>
-                  <CardTitle className="text-2xl tracking-[-0.02em]">What the workspace gives you</CardTitle>
-                  <CardDescription className="text-foreground/75">
-                    A tighter operating loop for ad creation, creative reuse, and campaign follow-through.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4 text-sm leading-7 text-foreground/85">
-                  <div className="rounded-2xl border border-white/15 bg-white/10 p-4">
-                    <p className="font-medium text-foreground">Start from the way the campaign exists today</p>
-                    <p className="mt-2">Use AI when you need speed, templates when you need structure, and manual setup when you already know the angle.</p>
-                  </div>
-                  <div className="rounded-2xl border border-white/15 bg-white/10 p-4">
-                    <p className="font-medium text-foreground">Reuse what already performs</p>
-                    <p className="mt-2">Saved templates, recent picks, and campaign duplication make strong creative easier to repeat without redoing the setup work.</p>
-                  </div>
-                  <div className="rounded-2xl border border-white/15 bg-white/10 p-4">
-                    <p className="font-medium text-foreground">Operate with fewer dead ends</p>
-                    <p className="mt-2">Clearer decisions, stronger grouping, and a tighter flow reduce friction when the team is moving quickly.</p>
-                  </div>
-                </CardContent>
-              </Card>
-            </div>
-          </div>
-        </section>
-
-        <section id="pricing" className="px-4 py-20 md:px-6 lg:px-8">
-          <div className="page-container space-y-10 px-0">
-            <div className="max-w-3xl space-y-3">
-              <Badge variant="outline" className="rounded-full border-border/80 bg-background/80 px-4 py-2 text-[11px] uppercase tracking-[0.22em] text-muted-foreground">
-                Pricing
-              </Badge>
-              <h2 className="text-4xl font-semibold tracking-[-0.03em] text-foreground md:text-5xl">
-                Choose the plan that matches your campaign pace.
-              </h2>
-              <p className="text-lg leading-8 text-muted-foreground">
-                Start free to learn the workflow, then scale into stronger creative reuse, customization, and campaign operations as the team grows.
-              </p>
-            </div>
-
-            <div className="grid gap-5 lg:grid-cols-3">
-              {plans.map((plan) => (
-                <Card
-                  key={plan.name}
-                  className={plan.emphasis ? "surface-outline rounded-[30px] border-primary/20 bg-gradient-to-b from-card to-secondary/45 shadow-soft" : "surface-panel surface-outline rounded-[30px]"}
+            <div className="mt-10 grid gap-6 lg:grid-cols-3">
+              {PLAN_CARDS.map((plan) => (
+                <article
+                  key={plan.planKey}
+                  className={cn(
+                    "flex h-full flex-col rounded-3xl border bg-background p-6",
+                    plan.popular ? "border-primary shadow-soft" : "border-border",
+                  )}
                 >
-                  <CardHeader className="space-y-4">
-                    {plan.emphasis && <Badge className="w-fit rounded-full bg-gradient-primary text-white">Recommended</Badge>}
-                    <div className="space-y-2">
-                      <CardTitle className="text-2xl tracking-[-0.02em]">{plan.name}</CardTitle>
-                      <div className="flex items-end gap-2">
-                        <span className="text-5xl font-semibold tracking-[-0.04em]">{plan.price}</span>
-                        <span className="pb-2 text-sm text-muted-foreground">/ month</span>
-                      </div>
-                    </div>
-                    <CardDescription className="text-sm leading-7 text-muted-foreground">{plan.description}</CardDescription>
-                  </CardHeader>
-                  <CardContent className="space-y-5">
-                    <div className="space-y-3">
-                      {plan.features.map((feature) => (
-                        <div key={feature} className="flex items-start gap-3 text-sm leading-7 text-foreground">
-                          <CheckCircle2 className="mt-1 h-4 w-4 text-primary" />
-                          <span>{feature}</span>
-                        </div>
-                      ))}
-                    </div>
-                    <Button className="w-full rounded-full" variant={plan.emphasis ? "default" : "outline"} onClick={handlePrimaryAction}>
-                      {user ? "Open Workspace" : "Get Started"}
-                    </Button>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        <section className="px-4 py-20 md:px-6 lg:px-8">
-          <div className="page-container px-0">
-            <Card className="surface-outline overflow-hidden rounded-[34px] border-0 bg-gradient-hero text-foreground shadow-soft">
-              <CardContent className="grid gap-8 p-8 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:p-10">
-                <div className="space-y-4">
-                  <Badge className="rounded-full border border-white/12 bg-white/10 text-white">Ready to move faster</Badge>
-                  <h2 className="max-w-3xl text-4xl font-semibold tracking-[-0.03em] md:text-5xl">
-                    Give your ad team one place to build, launch, and adjust campaigns.
-                  </h2>
-                  <p className="max-w-2xl text-base leading-8 text-foreground/80">
-                    Move from draft to template to campaign action without scattering the workflow across separate tools and disconnected screens.
+                  <div className="flex items-center justify-between gap-3">
+                    <h3 className="text-xl font-semibold text-foreground">{plan.name}</h3>
+                    {plan.popular && (
+                      <span className="rounded-full bg-primary px-3 py-1 text-xs font-medium text-primary-foreground">
+                        Recommended
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-4 flex items-end gap-1 text-foreground">
+                    <span className="text-4xl font-semibold tracking-tight">{plan.priceLabel}</span>
+                    <span className="pb-1 text-sm text-muted-foreground">/ month</span>
                   </p>
-                </div>
+                  <p className="mt-3 text-sm leading-6 text-muted-foreground">{plan.description}</p>
+                  <ul className="mt-6 flex-1 space-y-3">
+                    {plan.features.map((feature, index) => (
+                      <li key={feature} className={cn("flex items-start gap-3 text-sm leading-6 text-foreground", index < 2 && "font-medium")}>
+                        <Check className="mt-1 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                        <span>{feature}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <Button
+                    className="mt-6 w-full rounded-full"
+                    variant={plan.popular ? "default" : "outline"}
+                    onClick={handlePrimaryAction}
+                  >
+                    {planLabel(plan.planKey, plan.name)}
+                  </Button>
+                </article>
+              ))}
+            </div>
+            <p className="mt-8 max-w-3xl text-sm leading-6 text-muted-foreground">
+              Credits are a shared pool. The image and video numbers above are examples, not separate allowances. {typicalImageLine} A video needs a photo and is charged per second. Best is available on Pro.
+            </p>
+          </div>
+        </section>
 
-                <div className="flex flex-col gap-3 sm:flex-row lg:flex-col">
-                  <Button size="lg" className="rounded-full bg-white text-primary hover:bg-white/90" onClick={handlePrimaryAction}>
-                    {user ? "Go to Dashboard" : "Start Free"}
-                    <Rocket className="ml-2 h-4 w-4" />
-                  </Button>
-                  <Button size="lg" variant="outline" className="rounded-full border-white/30 text-white hover:bg-white/10" onClick={() => {
-                    if (user) navigate("/templates");
-                    else document.getElementById("workflow")?.scrollIntoView({ behavior: "smooth", block: "start" });
-                  }}>
-                    {user ? "Browse Library" : "See the Workflow"}
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
+        <section className={sectionClass}>
+          <div className="page-container">
+            <div className="max-w-2xl">
+              <h2 className="text-3xl font-semibold tracking-tight text-foreground md:text-4xl">
+                Start with {freeCredits} free credits.
+              </h2>
+              <p className="mt-4 text-base leading-relaxed text-muted-foreground md:text-lg">
+                Make a first image or a short Good video, write the copy, open it in the editor, and keep it on a campaign.
+              </p>
+              <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+                <Button size="lg" className="rounded-full px-7" onClick={handlePrimaryAction}>
+                  {signedIn ? "Open workspace" : "Start free"}
+                </Button>
+                <a
+                  href="#pricing"
+                  className={cn(buttonVariants({ variant: "outline", size: "lg" }), "rounded-full px-7")}
+                >
+                  See plans
+                </a>
+              </div>
+            </div>
           </div>
         </section>
       </main>
