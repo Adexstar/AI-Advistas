@@ -6,7 +6,7 @@ import { creditResetLabel, creditShortfallText, dailyResetLabel } from '@/compon
 
 const planState = vi.hoisted(() => ({
   current: 'pro',
-  balance: { spentMonth: 48, monthlyAllowance: 2000, dailyCap: 400, plan: 'pro' } as null | { spentMonth: number; monthlyAllowance: number; dailyCap: number; plan: string },
+  balance: { spentMonth: 48, monthlyAllowance: 2000, dailyCap: 400, plan: 'pro' } as null | { spentMonth: number; monthlyAllowance: number; dailyCap: number; spentDay?: number; remainingDay?: number; remainingMonth?: number; plan: string },
   refresh: vi.fn(),
 }));
 const invokeGeneration = vi.hoisted(() => vi.fn());

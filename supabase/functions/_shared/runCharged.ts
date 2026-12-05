@@ -41,7 +41,7 @@ export async function runCharged(deps: ChargeDeps, pollId?: string): Promise<Cli
   if (deps.storage) {
     try {
       const room = await deps.storage();
-      if (!room.ok) {
+      if ('message' in room) {
         return { http: 409, providerCalls: 0, body: { error: room.message, code: 'storage_full', creditsCharged: 0 } };
       }
     } catch {
@@ -49,7 +49,7 @@ export async function runCharged(deps: ChargeDeps, pollId?: string): Promise<Cli
     }
   }
   const gate = await deps.begin();
-  if (!gate.ok) {
+  if ('code' in gate) {
     const http = gate.code === 'insufficient_credits' ? 402 : gate.code === 'not_allowed' ? 400 : 503;
     return { http, providerCalls: 0, body: { error: gate.message, code: gate.code, creditsCharged: 0 } };
   }

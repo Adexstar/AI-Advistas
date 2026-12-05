@@ -210,7 +210,7 @@ export function createLedger() {
       : input.job === 'image'
         ? quoteImage(input.image || { plan: input.plan, textInImage: false, speed: 'turbo', width: 1024, height: 1024, quantity: 1 })
         : quoteVideo(input.video || { plan: input.plan, tier: 'good', resolution: '480p', duration: 5, imageCount: 0, videoCount: 0, referenceVideoCount: 0 });
-    if (!quote.ok) return { ok: false, code: quote.code, message: quote.message };
+    if ('message' in quote) return { ok: false, code: quote.code, message: quote.message };
 
     const holder = account(input.userId, input.plan, now);
     const limits = ALLOWANCES[input.plan];

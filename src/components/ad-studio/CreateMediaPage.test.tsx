@@ -7,7 +7,7 @@ import { MESSAGES } from '@/services/billing/lockedPlan';
 
 const planState = vi.hoisted(() => ({
   current: 'pro',
-  balance: null as null | { spentMonth: number; monthlyAllowance: number; dailyCap: number; plan: string },
+  balance: null as null | { spentMonth: number; monthlyAllowance: number; dailyCap: number; spentDay?: number; remainingDay?: number; remainingMonth?: number; plan: string },
   refresh: vi.fn(),
 }));
 const invokeGeneration = vi.hoisted(() => vi.fn());

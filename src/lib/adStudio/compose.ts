@@ -201,7 +201,7 @@ async function buildPage(width: number, height: number, copy: PageCopy, brand: B
 function exportPage(canvas: Canvas, multiplier: number) {
   // `toJSON` ignores its argument in this Fabric version, so custom props (the timeline clips) would be lost.
   const json = (canvas as Obj).toObject(SERIALIZED_PROPS) as Record<string, unknown>;
-  const preview = canvas.toDataURL({ format: 'jpeg', quality: 0.85, multiplier } as Obj);
+  const preview = canvas.toDataURL({ format: 'jpeg', quality: 0.85, multiplier });
   return { json, preview };
 }
 

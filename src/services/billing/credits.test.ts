@@ -33,7 +33,7 @@ describe('locked credit prices', () => {
   it('matches the per-second table', () => {
     const at = (plan: 'free' | 'starter' | 'pro', tier: 'good' | 'better' | 'best', resolution: '480p' | '720p', duration: number, imageCount = 1) => {
       const quoted = quoteVideo({ plan, tier, resolution, duration, imageCount, videoCount: 0, referenceVideoCount: 0 });
-      return quoted.ok ? quoted.credits : quoted.message;
+      return 'message' in quoted ? quoted.message : quoted.credits;
     };
     expect(at('free', 'good', '480p', 5)).toBe(20);
     expect(at('starter', 'good', '720p', 5)).toBe(30);

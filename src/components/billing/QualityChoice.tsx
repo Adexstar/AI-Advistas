@@ -58,7 +58,7 @@ export function QualityChoice({ tier, resolution, duration, imageCount, videoCou
           <button key={seconds} type="button" onClick={() => onDuration(seconds)} className={`h-7 rounded-full px-2.5 text-[11px] font-semibold ${choice.duration === seconds ? 'bg-[#6E56F5] text-white' : 'bg-[#2D2D2D] text-[#DDDDDD]'}`}>{seconds}s</button>
         ))}
       </div>
-      <p className="text-[12px] text-white/70">{quoted.ok ? `${quoted.credits} ${quoted.credits === 1 ? 'credit' : 'credits'}` : quoted.message}</p>
+      <p className="text-[12px] text-white/70">{'message' in quoted ? quoted.message : `${quoted.credits} ${quoted.credits === 1 ? 'credit' : 'credits'}`}</p>
     </div>
   );
 }

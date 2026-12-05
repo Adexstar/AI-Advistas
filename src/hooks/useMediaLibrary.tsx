@@ -37,6 +37,13 @@ export type MediaFolder = {
 
 export const BUCKET = 'media-library';
 
+function invokeMediaStorageRpc() {
+  // The hosted RPC is introduced by the pending quota migration; keep its
+  // response unknown until the existing parser validates its shape.
+  const rpc = supabase.rpc as unknown as (name: 'media_storage') => PromiseLike<{ data: unknown; error: unknown }>;
+  return rpc('media_storage');
+}
+
 /** Usage and quota from `media_storage()`. Falls back to the plan constant when the migration is not applied yet. */
 export function useMediaStorage() {
   const { user } = useAuth();
@@ -47,7 +54,7 @@ export function useMediaStorage() {
     queryKey: ['media-storage', userId, plan],
     enabled: !!userId,
     queryFn: async (): Promise<MediaStorageSnapshot> => {
-      const { data, error } = await supabase.rpc('media_storage');
+      const { data, error } = await invokeMediaStorageRpc();
       if (error) throw error;
       const parsed = mediaStorageFromRpc(data, plan);
       if (!parsed) throw new Error('Storage usage was not returned.');

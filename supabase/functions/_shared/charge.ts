@@ -61,6 +61,7 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
       ? (photos.last && photos.last !== photos.first ? [photos.first, photos.last] : [photos.first])
       : [];
   const textInImage = kind === "ideogram" || body.textInImage === true;
+  const speed: 'turbo' | 'balanced' = body.speed === "balanced" || body.speed === "BALANCED" ? "balanced" : "turbo";
   const request = {
     job: kind === "video" ? "video" : "image",
     tier: typeof body.tier === "string" && body.tier ? body.tier.toLowerCase() : "good",
@@ -70,7 +71,7 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
     videoCount: sourceVideo && referenceVideos.length === 0 && photos.imageCount < 2 ? 1 : 0,
     referenceVideoCount: referenceVideos.length > 0 || (sourceVideo && photos.imageCount >= 2) ? 1 : 0,
     textInImage,
-    speed: body.speed === "balanced" || body.speed === "BALANCED" ? "balanced" : "turbo",
+    speed,
     width: Number(body.width) || 1024,
     height: Number(body.height) || 1024,
     quantity: Number(body.count || body.outputs || body.num_images) || 1,

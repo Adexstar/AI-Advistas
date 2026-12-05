@@ -496,8 +496,10 @@ export const StudioTimeline: React.FC<Props> = ({
   );
 };
 
-function labelForClip(objects: Array<{ advistaClip?: { id?: string }; advistaName?: string }>, clip: { id: string; kind: string }) {
-  const object = objects.find((item) => item.advistaClip?.id === clip.id);
+type TimelineObjectMetadata = { advistaClip?: { id?: string }; advistaName?: string };
+
+function labelForClip<T extends object>(objects: readonly T[], clip: { id: string; kind: string }) {
+  const object = objects.find((item) => (item as T & TimelineObjectMetadata).advistaClip?.id === clip.id) as (T & TimelineObjectMetadata) | undefined;
   const name = typeof object?.advistaName === 'string' ? object.advistaName.trim() : '';
   return name || clip.kind;
 }

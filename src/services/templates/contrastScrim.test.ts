@@ -12,7 +12,7 @@ describe("contrast scrim", () => {
     );
     const scrim = json.objects[1] as {
       name: string;
-      fill: { type: string; colorStops: { offset: number; color: string }[]; coords: { y1: number; y2: number } };
+      fill: { type: string; gradientUnits: string; colorStops: { offset: number; color: string }[]; coords: { y1: number; y2: number } };
       perPixelTargetFind: boolean;
       height: number;
     };
@@ -46,7 +46,7 @@ describe("contrast scrim", () => {
     expect(fill.colorStops[0].color).toBe("rgba(0,0,0,0)");
     expect(fill.coords.y1).toBe(0);
     expect(fill.coords.y2).toBe(1);
-    expect(rect.perPixelTargetFind).toBe(true);
+    expect((rect as Rect & { perPixelTargetFind?: boolean }).perPixelTargetFind).toBe(true);
   });
 
   it("saves and restores the fade", async () => {
@@ -66,10 +66,11 @@ describe("contrast scrim", () => {
     expect(saved.name).toBe("Contrast scrim");
     expect(saved.opacity).toBe(0.75);
     expect(saved.perPixelTargetFind).toBe(true);
-    expect(saved.fill.type).toBe("linear");
-    expect(saved.fill.gradientUnits).toBe("percentage");
-    expect(saved.fill.colorStops[0].color).toBe("rgba(0,0,0,0)");
-    expect(saved.fill.colorStops.at(-1).color).toBe("rgba(0,0,0,0.55)");
+    const savedFill = saved.fill as unknown as { type: string; gradientUnits: string; colorStops: { color: string }[] };
+    expect(savedFill.type).toBe("linear");
+    expect(savedFill.gradientUnits).toBe("percentage");
+    expect(savedFill.colorStops[0].color).toBe("rgba(0,0,0,0)");
+    expect(savedFill.colorStops.at(-1)?.color).toBe("rgba(0,0,0,0.55)");
 
     const revived = await Rect.fromObject(saved);
     const revivedFill = revived.fill as { type: string; colorStops: { offset: number; color: string }[]; coords: { y1: number; y2: number } };
@@ -77,6 +78,6 @@ describe("contrast scrim", () => {
     expect(revivedFill.colorStops.map((stop) => stop.color)).toEqual(SCRIM_STOPS.map((stop) => stop.color));
     expect(revivedFill.coords).toMatchObject({ y1: 0, y2: 1 });
     expect(revived.opacity).toBe(0.75);
-    expect(revived.perPixelTargetFind).toBe(true);
+    expect((revived as typeof revived & { perPixelTargetFind?: boolean }).perPixelTargetFind).toBe(true);
   });
 });
