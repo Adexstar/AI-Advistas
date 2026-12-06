@@ -5,7 +5,7 @@
 - [ ] Fix billing and current TypeScript errors; run the affected tests.
 - [ ] Apply `20261204111556_media_storage_quota.sql` only after resolving its prohibited trigger on `storage.objects`.
 - [ ] Redeploy `generate-ad-image`, `generate-ad-video`, and `generate-ideogram` after the quota migration.
-- [ ] Set `SITE_URL` to `https://brand-spark-ai-10.lovable.app` and verify checkout without completing a payment.
+- [ ] Set `SITE_URL` to `https://brand-spark-ai-10.lovable.app` and verify Starter checkout ($19/month) without completing a payment.
 
 - [x] 1. Align canonical `ads` storage with campaign ownership and complete canvas documents.
 - [x] 2. Connect Create Ad and Visual Editor to campaign creative persistence.
