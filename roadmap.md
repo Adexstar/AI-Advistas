@@ -3,9 +3,10 @@
 ## Billing recovery and deployment
 
 - [ ] Fix billing and current TypeScript errors; run the affected tests.
-- [ ] Apply `20261204111556_media_storage_quota.sql` only after resolving its prohibited trigger on `storage.objects`.
-- [ ] Redeploy `generate-ad-image`, `generate-ad-video`, and `generate-ideogram` after the quota migration.
-- [ ] Set `SITE_URL` to `https://brand-spark-ai-10.lovable.app` and verify Starter checkout ($19/month) without completing a payment.
+- [ ] Replace the managed-storage trigger quota with app-level checks before media uploads and generation outputs; brief concurrent-upload overshoot is accepted.
+- [ ] Redeploy `generate-ad-image`, `generate-ad-video`, and `generate-ideogram` with the app-level checks.
+- [x] Set `SITE_URL` to `https://brand-spark-ai-10.lovable.app`.
+- [ ] Verify Starter checkout ($19/month) without completing payment; blocked until a signed-in session is available for this user-managed Supabase project.
 
 - [x] 1. Align canonical `ads` storage with campaign ownership and complete canvas documents.
 - [x] 2. Connect Create Ad and Visual Editor to campaign creative persistence.
