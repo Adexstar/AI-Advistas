@@ -2303,6 +2303,25 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      generation_history: {
+        Args: { p_before?: string; p_kind?: string; p_limit?: number }
+        Returns: {
+          created_at: string
+          credits: number
+          duration_seconds: number
+          error: string
+          height: number
+          id: string
+          job: string
+          mode: string
+          prompt: string
+          resolution: string
+          result: Json
+          status: string
+          tier: string
+          width: number
+        }[]
+      }
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]
@@ -2310,6 +2329,7 @@ export type Database = {
         }
         Returns: boolean
       }
+      hide_generation: { Args: { p_id: string }; Returns: undefined }
       increment_template_usage: {
         Args: { template_id: string }
         Returns: undefined
