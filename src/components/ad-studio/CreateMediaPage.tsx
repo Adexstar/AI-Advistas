@@ -328,7 +328,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
         return [...withoutVideo, { id, kind, name: file.name, url: local, uploading: true }];
       });
       try {
-        const attached = await uploadAttachment(userId, file, kind);
+        const attached = await uploadAttachment(userId, file, kind, plan);
         if (!mounted.current) return;
         setFiles((current) => current.map((item) => (item.id === id ? { ...item, url: attached.url, uploading: false } : item)));
       } catch (failure) {

@@ -2,12 +2,12 @@ import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { signedMediaUrl } from '@/lib/mediaUrl';
-import { checkUpload, isStorageFullMessage, uploadErrorMessage } from '@/lib/adStudio/uploads';
+import { assertMediaStorageCapacity, checkUpload, isStorageFullMessage, readMediaStorageSnapshot, uploadErrorMessage } from '@/lib/adStudio/uploads';
 import { useAuth } from '@/hooks/useAuth';
 import { usePlan } from '@/hooks/usePlan';
 import { useToast } from '@/hooks/use-toast';
-import { mediaStorageFromRpc, type MediaStorageSnapshot } from '@/services/billing/storageQuota';
-import { type PlanSlug } from '@/services/billing/lockedPlan';
+import { type MediaStorageSnapshot } from '@/services/billing/storageQuota';
+import { planSlug } from '@/services/billing/lockedPlan';
 
 export type MediaAsset = {
   id: string;
@@ -37,28 +37,18 @@ export type MediaFolder = {
 
 export const BUCKET = 'media-library';
 
-function invokeMediaStorageRpc() {
-  // The hosted RPC is introduced by the pending quota migration; keep its
-  // response unknown until the existing parser validates its shape.
-  const rpc = supabase.rpc as unknown as (name: 'media_storage') => PromiseLike<{ data: unknown; error: unknown }>;
-  return rpc('media_storage');
-}
-
-/** Usage and quota from `media_storage()`. Falls back to the plan constant when the migration is not applied yet. */
+/** Usage is read from private Storage object metadata before each upload. */
 export function useMediaStorage() {
   const { user } = useAuth();
   const { currentPlan } = usePlan();
   const userId = user?.id;
-  const plan = (currentPlan || 'free') as PlanSlug;
+  const plan = planSlug(currentPlan, true);
   return useQuery({
     queryKey: ['media-storage', userId, plan],
     enabled: !!userId,
     queryFn: async (): Promise<MediaStorageSnapshot> => {
-      const { data, error } = await invokeMediaStorageRpc();
-      if (error) throw error;
-      const parsed = mediaStorageFromRpc(data, plan);
-      if (!parsed) throw new Error('Storage usage was not returned.');
-      return parsed;
+      if (!userId) throw new Error('Not authenticated');
+      return readMediaStorageSnapshot(userId, plan);
     },
   });
 }
@@ -106,10 +96,11 @@ export const useMediaAssets = () => {
     queryKey: ['media-assets', userId],
     enabled: !!userId,
     queryFn: async () => {
+      if (!userId) return [];
       const { data, error } = await supabase
         .from('media_assets')
         .select('*')
-        .eq('user_id', userId!)
+        .eq('user_id', userId)
         .order('created_at', { ascending: false });
       if (error) throw error;
       return (data || []) as MediaAsset[];
@@ -124,10 +115,11 @@ export const useMediaFolders = () => {
     queryKey: ['media-folders', userId],
     enabled: !!userId,
     queryFn: async () => {
+      if (!userId) return [];
       const { data, error } = await supabase
         .from('media_folders')
         .select('*')
-        .eq('user_id', userId!)
+        .eq('user_id', userId)
         .order('created_at', { ascending: true });
       if (error) throw error;
       return (data || []) as MediaFolder[];
@@ -161,6 +153,8 @@ export const useCreateFolder = () => {
 
 export const useUploadAssets = () => {
   const { user } = useAuth();
+  const { currentPlan } = usePlan();
+  const plan = planSlug(currentPlan, true);
   const qc = useQueryClient();
   const { toast } = useToast();
   return useMutation({
@@ -170,6 +164,7 @@ export const useUploadAssets = () => {
       for (const file of files) {
         const problem = checkUpload(file);
         if (problem) throw new Error(problem);
+        await assertMediaStorageCapacity(user.id, file.size, plan);
         const cleanName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
         const path = `${user.id}/${Date.now()}-${cleanName}`;
         const { error: upErr } = await supabase.storage.from(BUCKET).upload(path, file, {

@@ -1,4 +1,4 @@
-import { type PlanSlug } from './lockedPlan';
+import { MEDIA_STORAGE_BYTES, type PlanSlug } from './lockedPlan';
 
 export interface MediaStorageSnapshot {
   plan: PlanSlug;
@@ -7,25 +7,82 @@ export interface MediaStorageSnapshot {
   full: boolean;
 }
 
+export interface StorageListEntry {
+  id?: string | null;
+  name?: string;
+  metadata?: unknown;
+}
+
+export type StorageListPage = {
+  data: StorageListEntry[] | null;
+  error: unknown;
+};
+
+export type StorageList = (
+  path: string,
+  options: { limit: number; offset: number },
+) => Promise<StorageListPage>;
+
+const STORAGE_LIST_PAGE_SIZE = 100;
+
 function finite(value: unknown): number | null {
   if (typeof value === 'number' && Number.isFinite(value)) return Math.max(0, value);
   if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) return Math.max(0, Number(value));
   return null;
 }
 
-/** Maps `media_storage()` onto the meter. A missing quota is not a number we invent. */
-export function mediaStorageFromRpc(data: unknown, fallbackPlan: PlanSlug = 'free'): MediaStorageSnapshot | null {
-  if (!data || typeof data !== 'object') return null;
-  const row = data as { plan?: unknown; usedBytes?: unknown; quotaBytes?: unknown; full?: unknown };
-  const usedBytes = finite(row.usedBytes);
-  const quotaBytes = finite(row.quotaBytes);
-  if (usedBytes == null || quotaBytes == null) return null;
-  const plan = row.plan === 'free' || row.plan === 'starter' || row.plan === 'pro' ? row.plan : fallbackPlan;
+/** Walks the signed-in owner's Storage folders and pages to count actual object bytes. */
+export async function sumStorageUsageBytes(ownerPath: string, list: StorageList): Promise<number> {
+  const pendingFolders = [ownerPath];
+  const visitedFolders = new Set<string>();
+  let usedBytes = 0;
+
+  while (pendingFolders.length > 0) {
+    const path = pendingFolders.pop();
+    if (path === undefined || visitedFolders.has(path)) continue;
+    visitedFolders.add(path);
+    let offset = 0;
+
+    while (true) {
+      const { data, error } = await list(path, { limit: STORAGE_LIST_PAGE_SIZE, offset });
+      if (error) throw error;
+      const entries = data ?? [];
+
+      for (const entry of entries) {
+        if (entry.id === null) {
+          const name = entry.name;
+          if (!name || name === '.' || name === '..' || name.includes('/')) {
+            throw new Error('Storage folder listing was incomplete.');
+          }
+          pendingFolders.push(`${path}/${name}`);
+          continue;
+        }
+
+        if (typeof entry.id !== 'string') throw new Error('Storage object listing was incomplete.');
+        const metadata = entry.metadata && typeof entry.metadata === 'object'
+          ? entry.metadata as { size?: unknown }
+          : null;
+        const size = finite(metadata?.size);
+        if (size === null) throw new Error('Storage object size was unavailable.');
+        usedBytes += size;
+      }
+
+      if (entries.length < STORAGE_LIST_PAGE_SIZE) break;
+      offset += STORAGE_LIST_PAGE_SIZE;
+    }
+  }
+
+  return usedBytes;
+}
+
+export function mediaStorageFromUsedBytes(usedBytes: number, plan: PlanSlug): MediaStorageSnapshot {
+  const normalizedUsedBytes = finite(usedBytes) ?? 0;
+  const quotaBytes = MEDIA_STORAGE_BYTES[plan];
   return {
     plan,
-    usedBytes,
+    usedBytes: normalizedUsedBytes,
     quotaBytes,
-    full: row.full === true || usedBytes >= quotaBytes,
+    full: normalizedUsedBytes >= quotaBytes,
   };
 }
 

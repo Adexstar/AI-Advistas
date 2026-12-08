@@ -184,7 +184,7 @@ export const AIStudioDock: React.FC<{
         continue;
       }
       try {
-        const attached = await uploadAttachment(user.id, file, kind);
+        const attached = await uploadAttachment(user.id, file, kind, plan);
         if (!mounted.current) return;
         setReferences((current) => current.map((item) => (item.id === id ? { ...item, url: attached.url } : item)));
       } catch (failure) {

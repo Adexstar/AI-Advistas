@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   MEDIA_STORAGE_BYTES,
@@ -8,7 +7,7 @@ import {
   storageFullNotice,
   storageUpgradeLabel,
 } from '../../../supabase/functions/_shared/lockedPlan.ts';
-import { creditsReturnedOf, isStorageFullPayload, mediaStorageFromRpc } from './storageQuota';
+import { creditsReturnedOf, isStorageFullPayload, mediaStorageFromUsedBytes, sumStorageUsageBytes } from './storageQuota';
 
 const GIBIBYTE = 1024 * 1024 * 1024;
 
@@ -38,37 +37,35 @@ describe('media storage quotas', () => {
     expect(storageFullGenerationMessage('starter')).toBe('Your 15 GB of media storage is full. Nothing was generated and no credits were used.');
   });
 
-  it('reads the media_storage payload and the storage_full code', () => {
-    expect(mediaStorageFromRpc({
+  it('sums direct and nested objects across Storage API pages', async () => {
+    const root = Array.from({ length: 100 }, (_, index) => ({
+      id: `object-${index}`,
+      name: `file-${index}.jpg`,
+      metadata: { size: '2' },
+    }));
+    root.push({ id: null, name: 'generations', metadata: null });
+    const nested = [{ id: 'generated', name: 'video.mp4', metadata: { size: 7 } }];
+    const list = async (path: string, options: { limit: number; offset: number }) => ({
+      data: (path === 'user-1' ? root : nested).slice(options.offset, options.offset + options.limit),
+      error: null,
+    });
+
+    await expect(sumStorageUsageBytes('user-1', list)).resolves.toBe(207);
+    expect(mediaStorageFromUsedBytes(207, 'starter')).toEqual({
       plan: 'starter',
-      usedBytes: '16106127360',
-      quotaBytes: 16106127360,
-      full: true,
-    })).toEqual({ plan: 'starter', usedBytes: 16106127360, quotaBytes: 16106127360, full: true });
-    expect(mediaStorageFromRpc({ plan: 'nope', usedBytes: 1, quotaBytes: 5 * GIBIBYTE }, 'free')?.plan).toBe('free');
-    expect(mediaStorageFromRpc({ usedBytes: 1 })).toBeNull();
+      usedBytes: 207,
+      quotaBytes: MEDIA_STORAGE_BYTES.starter,
+      full: false,
+    });
     expect(isStorageFullPayload({ code: 'storage_full' })).toBe(true);
     expect(isStorageFullPayload({ code: 'refunded' })).toBe(false);
     expect(creditsReturnedOf({ creditsReturned: 20 })).toBe(20);
     expect(creditsReturnedOf({ creditsReturned: 0 })).toBe(0);
   });
 
-  it('matches the database quota and leaves the existing media-library policies in place', () => {
-    const sql = readFileSync('supabase/migrations/20261204111556_media_storage_quota.sql', 'utf8');
-    expect(sql).toContain('private.mapped_plan(p_user_id)');
-    expect(sql).toContain('5368709120');
-    expect(sql).toContain('16106127360');
-    expect(sql).toContain('53687091200');
-    expect(sql).toContain("RAISE EXCEPTION 'storage_full'");
-    expect(sql).toContain('media_library_storage_quota');
-    expect(sql).toContain("bucket_id = 'media-library'");
-    expect(sql).toContain('GRANT EXECUTE ON FUNCTION public.media_storage(uuid) TO authenticated, service_role');
-    expect(sql).not.toContain('DROP POLICY');
-    expect(sql).not.toContain('1 GB');
-    expect(sql).not.toContain('10 GB');
-    const charge = readFileSync('supabase/functions/_shared/charge.ts', 'utf8');
-    expect(charge).toContain('storage: () => storageRoom(userId)');
-    expect(charge).toContain('admin.rpc("media_storage"');
-    expect(readFileSync('src/integrations/supabase/types.ts', 'utf8')).toContain('media_storage:');
+  it('marks a plan full at the exact quota boundary', () => {
+    expect(mediaStorageFromUsedBytes(MEDIA_STORAGE_BYTES.starter, 'starter').full).toBe(true);
+    expect(mediaStorageFromUsedBytes(MEDIA_STORAGE_BYTES.starter - 1, 'starter').full).toBe(false);
+    expect(isStorageFullPayload({ code: 'storage_full' })).toBe(true);
   });
 });

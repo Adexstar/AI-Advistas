@@ -4,6 +4,8 @@
 
 import { supabase } from '@/integrations/supabase/client';
 import { signedMediaUrl } from '@/lib/mediaUrl';
+import { mediaStorageFromUsedBytes, sumStorageUsageBytes, type MediaStorageSnapshot } from '@/services/billing/storageQuota';
+import { storageFullNotice, type PlanSlug } from '@/services/billing/lockedPlan';
 import type { AttachedFile, FileKind } from './sessions';
 
 /**
@@ -37,6 +39,8 @@ export function unsupportedTypeMessage(name: string): string {
 
 export const UPLOAD_NETWORK_MESSAGE = 'The upload failed. Check your connection and try again.';
 export const STORAGE_FULL_UPLOAD = 'Your media storage is full.';
+const STORAGE_USAGE_UNAVAILABLE = 'Could not check media storage. Try again before uploading.';
+const MEDIA_BUCKET = 'media-library';
 
 export function isStorageFullMessage(value: string): boolean {
   return /media storage is full|\bstorage_full\b/i.test(value);
@@ -63,6 +67,27 @@ export function checkUpload(file: File): string | null {
   const kind = uploadKindOf(file);
   if (!kind) return unsupportedTypeMessage(file.name);
   return checkFile(file, kind);
+}
+
+export async function readMediaStorageSnapshot(userId: string, plan: PlanSlug): Promise<MediaStorageSnapshot> {
+  const usedBytes = await sumStorageUsageBytes(userId, async (path, options) => {
+    const { data, error } = await supabase.storage.from(MEDIA_BUCKET).list(path, options);
+    return { data, error };
+  });
+  return mediaStorageFromUsedBytes(usedBytes, plan);
+}
+
+export async function assertMediaStorageCapacity(userId: string, incomingBytes: number, plan: PlanSlug): Promise<void> {
+  let snapshot: MediaStorageSnapshot;
+  try {
+    snapshot = await readMediaStorageSnapshot(userId, plan);
+  } catch {
+    throw new Error(STORAGE_USAGE_UNAVAILABLE);
+  }
+  const requiredBytes = Math.max(1, Number.isFinite(incomingBytes) ? incomingBytes : 1);
+  if (snapshot.usedBytes + requiredBytes > snapshot.quotaBytes) {
+    throw new Error(storageFullNotice(plan).message);
+  }
 }
 
 interface ErrorParts {
@@ -135,12 +160,13 @@ export interface StoredUpload {
   mime: string;
 }
 
-export async function uploadAttachment<K extends UploadKind>(userId: string, file: File, kind: K): Promise<StoredUpload & { kind: K }> {
+export async function uploadAttachment<K extends UploadKind>(userId: string, file: File, kind: K, plan: PlanSlug): Promise<StoredUpload & { kind: K }> {
   const problem = checkFile(file, kind);
   if (problem) throw new Error(problem);
+  await assertMediaStorageCapacity(userId, file.size, plan);
   const safe = file.name.replace(/[^\w.-]+/g, '_');
   const path = `${userId}/ad-studio/${Date.now()}-${safe}`;
-  const { error } = await supabase.storage.from('media-library').upload(path, file, { upsert: false, contentType: file.type });
+  const { error } = await supabase.storage.from(MEDIA_BUCKET).upload(path, file, { upsert: false, contentType: file.type });
   if (error) throw new Error(uploadErrorMessage(error, file.name));
   let url: string;
   try {

@@ -47,7 +47,7 @@ export interface PersistDeps {
   userId: string;
   ledgerId: string;
   download: (url: string) => Promise<Response>;
-  upload: (path: string, body: Uint8Array | ReadableStream<Uint8Array>, contentType: string) => Promise<void>;
+  upload: (path: string, body: Uint8Array | ReadableStream<Uint8Array>, contentType: string, sizeBytes: number) => Promise<void>;
   settle: (result: Record<string, unknown>) => Promise<void>;
   log: () => void;
 }
@@ -144,7 +144,7 @@ async function storeOne(url: string, index: number, deps: PersistDeps): Promise<
   }
   const path = generationPath(deps.userId, deps.ledgerId, index, extensionFor(contentType));
   if (length !== null) {
-    await deps.upload(path, response.body, contentType);
+    await deps.upload(path, response.body, contentType, length);
     return path;
   }
   const buffered = await readCapped(response.body, MAX_MEDIA_BYTES);
@@ -152,7 +152,7 @@ async function storeOne(url: string, index: number, deps: PersistDeps): Promise<
     safeLog(deps);
     return null;
   }
-  await deps.upload(path, buffered, contentType);
+  await deps.upload(path, buffered, contentType, buffered.byteLength);
   return path;
 }
 

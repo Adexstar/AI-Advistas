@@ -748,7 +748,7 @@ describe('generation history', () => {
 
   it('calls persist after success and stores paths without changing the browser payload', async () => {
     const ledger = createLedger();
-    const uploads: { path: string; body: unknown; contentType: string }[] = [];
+    const uploads: { path: string; body: unknown; contentType: string; sizeBytes: number }[] = [];
     const result = await runCharged(attempt(ledger, 'saved', {
       persist: async (gate: { ledgerId: string; userId?: string }, asset: unknown) => {
         const media = responseFor('video/mp4', 4);
@@ -756,7 +756,7 @@ describe('generation history', () => {
           userId: gate.userId || user,
           ledgerId: gate.ledgerId,
           download: async () => media,
-          upload: async (path, body, contentType) => { uploads.push({ path, body, contentType }); },
+          upload: async (path, body, contentType, sizeBytes) => { uploads.push({ path, body, contentType, sizeBytes }); },
           settle: async (stored) => { ledger.settle(gate.ledgerId, 'success', { result: stored }); },
           log: () => { throw new Error('persist should succeed'); },
         });
@@ -768,6 +768,7 @@ describe('generation history', () => {
     expect(result.body).not.toHaveProperty('paths');
     expect(uploads).toHaveLength(1);
     expect(uploads[0].contentType).toBe('video/mp4');
+    expect(uploads[0].sizeBytes).toBe(4);
     expect(uploads[0].body).toBeInstanceOf(ReadableStream);
     expect(uploads[0].path).toBe(`${user}/generations/${row?.id}-0.mp4`);
     expect(row?.paths).toEqual([uploads[0].path]);

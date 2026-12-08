@@ -3,7 +3,7 @@
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { json } from "./guard.ts";
-import { chargeablePhotos, MESSAGES, storageFullGenerationMessage, type PlanSlug } from "./lockedPlan.ts";
+import { chargeablePhotos, MEDIA_STORAGE_BYTES, MESSAGES, storageFullGenerationMessage, storageFullNotice, type PlanSlug } from "./lockedPlan.ts";
 import { ChargedError, falImageBody, falPollFailure, falRejectedSubmit, falStatusStep, falVideoBody, providerSnippet, queueUrl, readAsset } from "./falRequest.ts";
 import { quoteOf, type BeginOk, type BeginResult } from "./creditLedger.ts";
 import { StorageFullError, isStorageFullError, persistOutputs } from "./persistOutputs.ts";
@@ -142,7 +142,10 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
       };
     },
     poll: (job) => pollFal(job, kind === "video" ? 4 : 8),
-    storage: () => storageRoom(userId),
+    storage: async () => {
+      const room = await storageRoom(userId, 1);
+      return room.ok ? { ok: true } : { ok: false, message: storageFullGenerationMessage(room.plan) };
+    },
     persist: (gate, asset) => persistGeneration(userId, gate, asset),
     find: async (requestId) => {
       const admin = service();
@@ -197,17 +200,58 @@ function planOf(value: unknown): PlanSlug {
   return value === "starter" || value === "pro" ? value : "free";
 }
 
-async function storageRoom(userId: string): Promise<{ ok: true } | { ok: false; message: string }> {
+type StorageRoom = { ok: true; plan: PlanSlug } | { ok: false; plan: PlanSlug; message: string };
+
+async function storageRoom(userId: string, incomingBytes = 1): Promise<StorageRoom> {
   const admin = service();
   if (!admin) throw new Error(MESSAGES.storageUnchecked);
-  const { data, error } = await admin.rpc("media_storage", { p_user_id: userId });
-  if (error || !data || typeof data !== "object") throw new Error(MESSAGES.storageUnchecked);
-  const row = data as { full?: unknown; usedBytes?: unknown; quotaBytes?: unknown; plan?: unknown };
-  const used = Number(row.usedBytes);
-  const quota = Number(row.quotaBytes);
-  const full = row.full === true || (Number.isFinite(used) && Number.isFinite(quota) && used >= quota);
-  if (!full) return { ok: true };
-  return { ok: false, message: storageFullGenerationMessage(planOf(row.plan)) };
+  const { data: subscription, error: subscriptionError } = await admin
+    .from("subscriptions")
+    .select("plan")
+    .eq("user_id", userId)
+    .eq("status", "active")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (subscriptionError) throw new Error(MESSAGES.storageUnchecked);
+  const plan = planOf(subscription?.plan);
+  const bucket = admin.storage.from("media-library");
+  const pendingFolders = [userId];
+  const visitedFolders = new Set<string>();
+  let usedBytes = 0;
+
+  while (pendingFolders.length > 0) {
+    const path = pendingFolders.pop();
+    if (path === undefined || visitedFolders.has(path)) continue;
+    visitedFolders.add(path);
+    let offset = 0;
+    while (true) {
+      const { data, error } = await bucket.list(path, { limit: 100, offset });
+      if (error) throw new Error(MESSAGES.storageUnchecked);
+      const entries = data ?? [];
+      for (const entry of entries) {
+        if (!entry.id) {
+          if (!entry.name || entry.name === "." || entry.name === ".." || entry.name.includes("/")) {
+            throw new Error(MESSAGES.storageUnchecked);
+          }
+          pendingFolders.push(`${path}/${entry.name}`);
+          continue;
+        }
+        const rawSize = entry.metadata && typeof entry.metadata === "object"
+          ? (entry.metadata as { size?: unknown }).size
+          : undefined;
+        const size = typeof rawSize === "number" ? rawSize : typeof rawSize === "string" ? Number(rawSize) : Number.NaN;
+        if (!Number.isFinite(size) || size < 0) throw new Error(MESSAGES.storageUnchecked);
+        usedBytes += size;
+      }
+      if (entries.length < 100) break;
+      offset += 100;
+    }
+  }
+
+  const requiredBytes = Math.max(1, Number.isFinite(incomingBytes) ? incomingBytes : 1);
+  if (usedBytes + requiredBytes <= MEDIA_STORAGE_BYTES[plan]) return { ok: true, plan };
+  return { ok: false, plan, message: storageFullNotice(plan).message };
 }
 
 function logPersistFailure(userId: string, gate: BeginOk, started: number): void {
@@ -234,8 +278,10 @@ async function persistGeneration(userId: string, gate: BeginOk, asset: unknown):
     userId,
     ledgerId: gate.ledgerId,
     download: (url) => fetch(url),
-    upload: async (path, body, contentType) => {
+    upload: async (path, body, contentType, sizeBytes) => {
       if (!admin) throw new Error("no service client");
+      const room = await storageRoom(userId, sizeBytes);
+      if (!room.ok) throw new StorageFullError(room.message);
       const stream = typeof ReadableStream !== "undefined" && body instanceof ReadableStream;
       const { error } = await admin.storage.from("media-library").upload(path, body, {
         contentType,

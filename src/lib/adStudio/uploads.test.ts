@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const storageUpload = vi.hoisted(() => vi.fn());
+const storageList = vi.hoisted(() => vi.fn(async () => ({ data: [], error: null })));
 const signedMediaUrl = vi.hoisted(() => vi.fn());
 const insert = vi.hoisted(() => vi.fn(async () => ({ error: null })));
 
 vi.mock('@/integrations/supabase/client', () => ({
   supabase: {
-    storage: { from: () => ({ upload: storageUpload }) },
+    storage: { from: () => ({ upload: storageUpload, list: storageList }) },
     from: () => ({ insert }),
   },
 }));
@@ -86,6 +87,8 @@ describe('upload error mapping', () => {
 describe('uploadAttachment', () => {
   beforeEach(() => {
     storageUpload.mockReset();
+    storageList.mockReset();
+    storageList.mockResolvedValue({ data: [], error: null });
     signedMediaUrl.mockReset();
     insert.mockClear();
     signedMediaUrl.mockResolvedValue('https://cdn.example/signed');
@@ -93,7 +96,7 @@ describe('uploadAttachment', () => {
   });
 
   it('returns the signed url for a photo, an SVG logo, and audio', async () => {
-    const photo = await uploadAttachment('user-1', file('Bottle.png', 'image/png', 1), 'image');
+    const photo = await uploadAttachment('user-1', file('Bottle.png', 'image/png', 1), 'image', 'free');
     expect(photo.url).toBe('https://cdn.example/signed');
     expect(photo.kind).toBe('image');
     expect(storageUpload).toHaveBeenCalledWith(expect.stringMatching(/^user-1\/ad-studio\/\d+-Bottle\.png$/), expect.any(File), {
@@ -101,11 +104,11 @@ describe('uploadAttachment', () => {
       contentType: 'image/png',
     });
 
-    const logo = await uploadAttachment('user-1', file('mark.svg', 'image/svg+xml', 1), 'logo');
+    const logo = await uploadAttachment('user-1', file('mark.svg', 'image/svg+xml', 1), 'logo', 'free');
     expect(logo.kind).toBe('logo');
     expect(logo.mime).toBe('image/svg+xml');
 
-    const audio = await uploadAttachment('user-1', file('bed.mp3', 'audio/mpeg', 2), 'audio');
+    const audio = await uploadAttachment('user-1', file('bed.mp3', 'audio/mpeg', 2), 'audio', 'free');
     expect(audio.kind).toBe('audio');
     expect(audio.url).toBe('https://cdn.example/signed');
     expect(insert).toHaveBeenCalledWith(expect.objectContaining({ type: 'audio', mime_type: 'audio/mpeg', source: 'upload' }));
@@ -113,23 +116,40 @@ describe('uploadAttachment', () => {
 
   it('throws the plain-English storage errors and does not upload an illegal file', async () => {
     storageUpload.mockResolvedValueOnce({ error: { message: 'Bucket not found', status: 404, statusCode: '404' } });
-    await expect(uploadAttachment('user-1', file('a.png', 'image/png', 1), 'image')).rejects.toThrow(UPLOADS_NOT_READY);
+    await expect(uploadAttachment('user-1', file('a.png', 'image/png', 1), 'image', 'free')).rejects.toThrow(UPLOADS_NOT_READY);
 
     storageUpload.mockResolvedValueOnce({ error: Object.assign(new Error('The object exceeded the maximum allowed size'), { status: 413, name: 'StorageApiError' }) });
-    await expect(uploadAttachment('user-1', file('a.mp4', 'video/mp4', 1), 'video')).rejects.toThrow('a.mp4 is larger than 50 MB.');
+    await expect(uploadAttachment('user-1', file('a.mp4', 'video/mp4', 1), 'video', 'free')).rejects.toThrow('a.mp4 is larger than 50 MB.');
 
     storageUpload.mockResolvedValueOnce({ error: { message: 'storage_full', status: 400, code: 'check_violation' } });
-    await expect(uploadAttachment('user-1', file('a.png', 'image/png', 1), 'image')).rejects.toThrow(STORAGE_FULL_UPLOAD);
+    await expect(uploadAttachment('user-1', file('a.png', 'image/png', 1), 'image', 'free')).rejects.toThrow(STORAGE_FULL_UPLOAD);
 
     storageUpload.mockResolvedValueOnce({ error: { message: 'mime type text/plain is not supported', status: 415 } });
-    await expect(uploadAttachment('user-1', file('a.png', 'image/png', 1), 'image')).rejects.toThrow(unsupportedTypeMessage('a.png'));
+    await expect(uploadAttachment('user-1', file('a.png', 'image/png', 1), 'image', 'free')).rejects.toThrow(unsupportedTypeMessage('a.png'));
 
     signedMediaUrl.mockRejectedValueOnce(Object.assign(new Error('Failed to fetch'), { name: 'StorageUnknownError' }));
     storageUpload.mockResolvedValueOnce({ error: null });
-    await expect(uploadAttachment('user-1', file('a.png', 'image/png', 1), 'image')).rejects.toThrow(UPLOAD_NETWORK_MESSAGE);
+    await expect(uploadAttachment('user-1', file('a.png', 'image/png', 1), 'image', 'free')).rejects.toThrow(UPLOAD_NETWORK_MESSAGE);
 
     storageUpload.mockClear();
-    await expect(uploadAttachment('user-1', file('huge.png', 'image/png', 60), 'image')).rejects.toThrow(fileTooLargeMessage('huge.png'));
+    await expect(uploadAttachment('user-1', file('huge.png', 'image/png', 60), 'image', 'free')).rejects.toThrow(fileTooLargeMessage('huge.png'));
+    expect(storageUpload).not.toHaveBeenCalled();
+  });
+
+  it('refuses an upload that would exceed the Free storage limit before writing the file', async () => {
+    storageList.mockResolvedValueOnce({
+      data: [{ id: 'existing', name: 'large.jpg', metadata: { size: 5368709120 } }],
+      error: null,
+    });
+    await expect(uploadAttachment('user-1', file('new.png', 'image/png', 1), 'image', 'free'))
+      .rejects.toThrow('Your 5 GB of media storage is full.');
+    expect(storageUpload).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when current storage usage cannot be read', async () => {
+    storageList.mockResolvedValueOnce({ data: null, error: new Error('offline') });
+    await expect(uploadAttachment('user-1', file('new.png', 'image/png', 1), 'image', 'free'))
+      .rejects.toThrow('Could not check media storage. Try again before uploading.');
     expect(storageUpload).not.toHaveBeenCalled();
   });
 });

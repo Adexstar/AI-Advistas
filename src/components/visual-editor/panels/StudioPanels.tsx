@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { loadLibraryTemplates } from '@/services/templates/publishLibrary';
 import { signedMediaUrl } from '@/lib/mediaUrl';
-import { checkUpload, isStorageFullMessage, uploadErrorMessage } from '@/lib/adStudio/uploads';
+import { assertMediaStorageCapacity, checkUpload, isStorageFullMessage, uploadErrorMessage } from '@/lib/adStudio/uploads';
 import { useAuth } from '@/hooks/useAuth';
 import { toast } from '@/hooks/use-toast';
 import { usePlan } from '@/hooks/usePlan';
@@ -631,6 +631,7 @@ export const UploadsPanel: React.FC<{
         }
         if (!user?.id) continue;
         try {
+          await assertMediaStorageCapacity(user.id, file.size, plan);
           const safe = file.name.replace(/[^\w.\-]+/g, '_');
           const path = `${user.id}/${Date.now()}-${safe}`;
           const { error: upErr } = await supabase.storage.from('media-library').upload(path, file, { upsert: false, contentType: file.type });
@@ -649,6 +650,7 @@ export const UploadsPanel: React.FC<{
         }
       }
       qc.invalidateQueries({ queryKey: ['editor-media'] });
+      qc.invalidateQueries({ queryKey: ['media-storage'] });
       if (failed && isStorageFullMessage(reason)) {
         setStorageFull(true);
         toast({ title: 'Media storage is full', description: reason, variant: 'destructive' });
