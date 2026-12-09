@@ -11,8 +11,13 @@ const planState = vi.hoisted(() => ({
   refresh: vi.fn(),
 }));
 const invokeGeneration = vi.hoisted(() => vi.fn());
+const characterState = vi.hoisted(() => ({ list: [] as Array<{ id: string; name: string; kind: 'person' | 'mascot' | 'product'; brandLabel: string | null; portraitUrl: string | null }> }));
 const generationDone = vi.hoisted(() => vi.fn());
 const remembered = vi.hoisted(() => ({ id: '' }));
+
+vi.mock('@/hooks/useCharacters', () => ({
+  useCharacters: () => ({ data: characterState.list, isLoading: false, isError: false, refetch: vi.fn() }),
+}));
 
 vi.mock('@/hooks/usePlan', () => ({
   usePlan: () => ({ currentPlan: planState.current, loading: false, creditBalance: planState.balance, subscription: null, refresh: planState.refresh }),
@@ -80,6 +85,7 @@ describe('Create image or video page', () => {
     planState.current = 'pro';
     planState.balance = { spentMonth: 12, monthlyAllowance: 2000, dailyCap: 400, plan: 'pro' };
     remembered.id = '';
+    characterState.list = [];
     invokeGeneration.mockReset();
     generationDone.mockReset();
     planState.refresh.mockReset();
@@ -387,5 +393,30 @@ describe('Ad Studio composer', () => {
     expect(screen.queryByRole('heading', { name: /What ad are we making today/ })).not.toBeInTheDocument();
     fireEvent.click(within(page).getByRole('button', { name: 'Close' }));
     expect(screen.getByRole('heading', { name: /What ad are we making today/ })).toBeInTheDocument();
+  });
+});
+
+describe('character picker', () => {
+  it('prices a character still and leaves text-only image generation alone', () => {
+    planState.current = 'pro';
+    planState.balance = { spentMonth: 12, monthlyAllowance: 2000, dailyCap: 400, plan: 'pro' };
+    invokeGeneration.mockResolvedValue({ data: { imageUrl: 'https://cdn.example/out.png', previews: { still: 'https://cdn.example/still.png' } }, error: null, pending: false });
+    characterState.list = [{ id: 'char-1', name: 'Mira Sol', kind: 'person', brandLabel: 'Northwind', portraitUrl: null }];
+    renderPage();
+    expect(screen.queryByRole('button', { name: 'Quality' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Character' }), { target: { value: 'char-1' } });
+    expect(screen.getByText('This uses 4 credits.')).toBeInTheDocument();
+    expect(screen.getByText('Realistic people in these photos are AI-generated.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Product photo')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Number of images' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Describe an image' }), { target: { value: 'Holding the bottle' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
+    expect(invokeGeneration).toHaveBeenCalledWith('generate-character', expect.objectContaining({
+      action: 'generate_still',
+      character_id: 'char-1',
+      tier: 'good',
+      scopeKey: 'create-character:char-1:key',
+    }), expect.anything());
+    expect(JSON.stringify(invokeGeneration.mock.calls[0][1])).not.toMatch(/fal-ai|nano-banana|seedream|flux-2|endpoint/);
   });
 });

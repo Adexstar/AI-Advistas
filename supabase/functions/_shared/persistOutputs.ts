@@ -50,6 +50,8 @@ export interface PersistDeps {
   upload: (path: string, body: Uint8Array | ReadableStream<Uint8Array>, contentType: string, sizeBytes: number) => Promise<void>;
   settle: (result: Record<string, unknown>) => Promise<void>;
   log: () => void;
+  /** When set, replaces the generations/ path for this object. */
+  pathFor?: (index: number, extension: string) => string;
 }
 
 export function outputUrls(asset: unknown): string[] {
@@ -142,7 +144,8 @@ async function storeOne(url: string, index: number, deps: PersistDeps): Promise<
     safeLog(deps);
     return null;
   }
-  const path = generationPath(deps.userId, deps.ledgerId, index, extensionFor(contentType));
+  const extension = extensionFor(contentType);
+  const path = deps.pathFor ? deps.pathFor(index, extension) : generationPath(deps.userId, deps.ledgerId, index, extension);
   if (length !== null) {
     await deps.upload(path, response.body, contentType, length);
     return path;

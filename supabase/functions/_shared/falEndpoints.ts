@@ -39,6 +39,16 @@ export const VIDEO_COST: Record<VideoMode, Record<Tier, Record<Resolution, numbe
   },
 };
 
+/** Text-to-character-sheet. Swap the id here and in credit_config together. */
+export const CHARACTER_SHEET_ENDPOINT = 'fal-ai/nano-banana-2';
+
+/** Multi-reference edits: character stills, photo-to-sheet, and the clean portrait. */
+export const CHARACTER_EDIT_ENDPOINTS: Record<Tier, string> = {
+  good: 'fal-ai/flux-2/edit',
+  better: 'fal-ai/bytedance/seedream/v4.5/edit',
+  best: 'fal-ai/nano-banana-2/edit',
+};
+
 export const FLUX_ENDPOINT = 'fal-ai/flux/schnell';
 /** Live Ideogram V4 id. The plan text said fal-ai/ideogram/v4; fal's page is ideogram/v4. */
 export const IDEOGRAM_ENDPOINT = 'ideogram/v4';

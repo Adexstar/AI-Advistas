@@ -180,7 +180,7 @@ export interface Quote {
   credits: number;
   estimatedCost: number;
   endpoint: string | null;
-  mode: VideoMode | 'flux' | 'ideogram' | 'copy';
+  mode: VideoMode | 'flux' | 'ideogram' | 'copy' | 'character_image';
   tier: Tier | null;
   duration: number | null;
   resolution: Resolution | null;
@@ -335,6 +335,75 @@ function imageQuote(credits: number, size: SnappedSize, quantity: number): Quote
     height: size.height,
     quantity,
   };
+}
+
+/** Active characters. Free 1, Starter 3, Pro 10. The database trigger uses the same numbers. */
+export const CHARACTER_LIMITS: Record<PlanSlug, number> = {
+  free: 1,
+  starter: 3,
+  pro: 10,
+};
+
+/** Credits for one character sheet or character still. The database quote uses the same numbers. */
+export const CHARACTER_IMAGE_CREDITS: Record<Tier, number> = {
+  good: 4,
+  better: 6,
+  best: 11,
+};
+
+export const CHARACTER_SHEET_SIZE = { width: 1280, height: 720 } as const;
+
+export function atCharacterLimit(activeCount: number, plan: PlanSlug): boolean {
+  const count = Number.isFinite(activeCount) ? Math.max(0, Math.trunc(activeCount)) : 0;
+  return count >= CHARACTER_LIMITS[plan];
+}
+
+export function clampCharacterEdge(value: number | undefined, fallback: number): number {
+  const raw = Number.isFinite(value) && (value as number) > 0 ? Math.round(value as number) : fallback;
+  return Math.min(2048, Math.max(256, raw));
+}
+
+export interface CharacterImageRequest {
+  plan: PlanSlug;
+  tier: Tier;
+  /** Reference edit (photo or still). Text sheets use the fixed 16:9 size. */
+  references?: boolean;
+  width?: number;
+  height?: number;
+}
+
+/** Browser quote. The endpoint stays on the server. Credits match private.quote_request. */
+export function quoteCharacterImage(input: CharacterImageRequest): QuoteResult {
+  if (!tiersFor(input.plan).includes(input.tier)) {
+    return { ok: false, code: 'not_allowed', message: input.tier === 'best' ? 'Best is available on Pro.' : MESSAGES.tier };
+  }
+  const references = input.references === true;
+  const width = references ? clampCharacterEdge(input.width, 1024) : CHARACTER_SHEET_SIZE.width;
+  const height = references ? clampCharacterEdge(input.height, 1024) : CHARACTER_SHEET_SIZE.height;
+  return {
+    ok: true,
+    credits: CHARACTER_IMAGE_CREDITS[input.tier],
+    estimatedCost: 0,
+    endpoint: null,
+    mode: 'character_image',
+    tier: input.tier,
+    duration: null,
+    resolution: null,
+    width,
+    height,
+    quantity: 1,
+  };
+}
+
+/** The same plan mapping as private.mapped_plan. Inactive or expired rows are Free. */
+export function subscriptionPlan(
+  row: { plan?: string | null; status?: string | null; current_period_end?: string | null } | null | undefined,
+  now = Date.now(),
+): PlanSlug {
+  if (!row || row.status !== 'active' || !row.current_period_end) return 'free';
+  const end = Date.parse(row.current_period_end);
+  if (!Number.isFinite(end) || end < now) return 'free';
+  return planSlug(row.plan, true);
 }
 
 export function quoteCopy(): Quote {

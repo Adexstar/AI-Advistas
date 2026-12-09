@@ -3,7 +3,7 @@
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { json } from "./guard.ts";
-import { chargeablePhotos, MEDIA_STORAGE_BYTES, MESSAGES, storageFullGenerationMessage, storageFullNotice, type PlanSlug } from "./lockedPlan.ts";
+import { chargeablePhotos, MEDIA_STORAGE_BYTES, MESSAGES, storageFullGenerationMessage, storageFullNotice, subscriptionPlan, type PlanSlug } from "./lockedPlan.ts";
 import { ChargedError, falImageBody, falPollFailure, falRejectedSubmit, falStatusStep, falVideoBody, providerSnippet, queueUrl, readAsset } from "./falRequest.ts";
 import { quoteOf, type BeginOk, type BeginResult } from "./creditLedger.ts";
 import { StorageFullError, isStorageFullError, persistOutputs } from "./persistOutputs.ts";
@@ -19,6 +19,25 @@ function service() {
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!url || !key) return null;
   return createClient(url, key, { auth: { persistSession: false } });
+}
+
+export function serviceClient() {
+  return service();
+}
+
+/** Active subscription mapped the same way as private.mapped_plan. */
+export async function loadSubscriptionPlan(userId: string): Promise<PlanSlug> {
+  const admin = service();
+  if (!admin) throw new Error(MESSAGES.creditsUnavailable);
+  const { data, error } = await admin
+    .from("subscriptions")
+    .select("plan, status, current_period_end")
+    .eq("user_id", userId)
+    .order("current_period_end", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new Error(MESSAGES.creditsUnavailable);
+  return subscriptionPlan(data);
 }
 
 function httpUrls(value: unknown): string[] {
@@ -200,7 +219,11 @@ function planOf(value: unknown): PlanSlug {
   return value === "starter" || value === "pro" ? value : "free";
 }
 
-type StorageRoom = { ok: true; plan: PlanSlug } | { ok: false; plan: PlanSlug; message: string };
+export type StorageRoom = { ok: true; plan: PlanSlug } | { ok: false; plan: PlanSlug; message: string };
+
+export async function checkMediaStorage(userId: string, incomingBytes = 1): Promise<StorageRoom> {
+  return storageRoom(userId, incomingBytes);
+}
 
 async function storageRoom(userId: string, incomingBytes = 1): Promise<StorageRoom> {
   const admin = service();
@@ -306,6 +329,10 @@ async function persistGeneration(userId: string, gate: BeginOk, asset: unknown):
     },
     log: () => logPersistFailure(userId, gate, started),
   });
+}
+
+export async function settleGeneration(userId: string, ledgerId: string, outcome: string, args: Record<string, unknown>): Promise<void> {
+  return requireSettle(userId, ledgerId, outcome, args);
 }
 
 async function requireSettle(userId: string, ledgerId: string, outcome: string, args: Record<string, unknown>): Promise<void> {

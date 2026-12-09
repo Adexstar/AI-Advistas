@@ -10,7 +10,12 @@ const planState = vi.hoisted(() => ({
   refresh: vi.fn(),
 }));
 const invokeGeneration = vi.hoisted(() => vi.fn());
+const characterState = vi.hoisted(() => ({ list: [] as Array<{ id: string; name: string; kind: 'person' | 'mascot' | 'product'; brandLabel: string | null }> }));
 const uploadAttachment = vi.hoisted(() => vi.fn());
+
+vi.mock('@/hooks/useCharacters', () => ({
+  useCharacters: () => ({ data: characterState.list, isLoading: false, isError: false, refetch: vi.fn() }),
+}));
 
 vi.mock('@/hooks/usePlan', () => ({
   usePlan: () => ({ currentPlan: planState.current, loading: false, creditBalance: planState.balance, subscription: null, refresh: planState.refresh }),
@@ -64,6 +69,7 @@ describe('AI Studio dock', () => {
   beforeEach(() => {
     planState.current = 'pro';
     planState.balance = { spentMonth: 48, monthlyAllowance: 2000, dailyCap: 400, plan: 'pro' };
+    characterState.list = [];
     invokeGeneration.mockReset();
     planState.refresh.mockReset();
     invokeGeneration.mockResolvedValue({ data: { imageUrl: 'https://cdn.example/out.png', images: ['https://cdn.example/out.png'] }, error: null, pending: false });
@@ -283,5 +289,23 @@ describe('AI Studio dock', () => {
     expect(screen.queryByText('Duration')).not.toBeInTheDocument();
     expect(screen.queryByText('Resolution')).not.toBeInTheDocument();
     expect(screen.queryByText('Created in this session')).not.toBeInTheDocument();
+  });
+
+  it('prices a character still in image mode', () => {
+    characterState.list = [{ id: 'char-1', name: 'Mira Sol', kind: 'person', brandLabel: 'Northwind' }];
+    renderDock();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Character' }), { target: { value: 'char-1' } });
+    expect(screen.getByText('This uses 4 credits.')).toBeInTheDocument();
+    expect(screen.getByText('Realistic people in these photos are AI-generated.')).toBeInTheDocument();
+    expect(screen.getByTestId('studio-create')).toHaveTextContent('Generate · 4 credits');
+    fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'Holding the bottle' } });
+    fireEvent.click(screen.getByTestId('studio-create'));
+    expect(invokeGeneration).toHaveBeenCalledWith('generate-character', expect.objectContaining({
+      action: 'generate_still',
+      character_id: 'char-1',
+      scopeKey: 'editor-character:char-1:key',
+    }), expect.anything());
+    const dock = screen.getByTestId('ai-studio-dock');
+    expect(dock.textContent?.toLowerCase()).not.toMatch(/kling|veo|runway|fal|endpoint|\bauto\b/);
   });
 });

@@ -20,10 +20,14 @@ import {
 import { BestLockNote, ProBadge, bestTierLocked, fallbackTier } from '@/components/billing/BestQualityLock';
 import { StorageFullNotice } from '@/components/billing/StorageFullNotice';
 import { creditsReturnedOf, isStorageFullPayload } from '@/services/billing/storageQuota';
-import { MESSAGES, planSlug, type Resolution, type Tier } from '@/services/billing/lockedPlan';
+import { MESSAGES, planSlug, quoteCharacterImage, type Resolution, type Tier } from '@/services/billing/lockedPlan';
+import { useCharacters } from '@/hooks/useCharacters';
+import { CharacterControls } from '@/components/characters/CharacterControls';
+import { characterPreviewUrls, characterStillRequest } from '@/lib/characters/request';
+import type { UgcLook } from '@/lib/characters/looks';
 import {
   IMAGE_COUNT, IMAGE_RATIOS, IMAGE_SCOPE, IMAGE_SIZE_DETAIL, RESOLUTION_DETAIL, VIDEO_RATIOS, VIDEO_SCOPE, VIDEO_SIZE_DETAIL,
-  canGenerate, choiceMode, imageRequest, lengthsFor, mediaHold, mediaResult, quoteCreateImage, quoteCreateVideo, quoteError,
+  canGenerate, choiceMode, generationPrompt, imageRequest, lengthsFor, mediaHold, mediaResult, pixelsFor, quoteCreateImage, quoteCreateVideo, quoteError,
   resolutionAllowed, tierCaption, tierLockMessage, videoRequest,
   type ImageRatio, type MediaMode, type VideoRatio,
 } from '@/lib/adStudio/createMedia';
@@ -31,6 +35,7 @@ import {
 interface Props {
   userId: string;
   onClose: () => void;
+  initialCharacterId?: string | null;
 }
 
 interface LocalFile {
@@ -151,7 +156,7 @@ export function creditMeter(balance: {
   };
 }
 
-export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
+export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialCharacterId }) => {
   const { currentPlan, creditBalance, refresh } = usePlan();
   const plan = planSlug(currentPlan, true);
   const providers = useProviders();
@@ -181,6 +186,15 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
   const photoRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLInputElement>(null);
 
+  const savedCharacters = useCharacters(!!userId);
+  const [characterId, setCharacterId] = useState(initialCharacterId || '');
+  const [characterTier, setCharacterTier] = useState<Tier>('good');
+  const [ugcLook, setUgcLook] = useState<UgcLook | ''>('');
+  const [productPath, setProductPath] = useState('');
+  const [productName, setProductName] = useState('');
+  const [productBusy, setProductBusy] = useState(false);
+  const [characterBestNote, setCharacterBestNote] = useState(false);
+
   const style = styleById(styleId, styles);
   const photos = files.filter((file) => file.kind === 'image');
   const clip = files.find((file) => file.kind === 'video') ?? null;
@@ -189,7 +203,18 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
   const modeForLengths = choiceMode(hold);
   const imageQuote = quoteCreateImage(plan, imageRatio, count);
   const videoQuote = quoteCreateVideo(plan, tier, resolution, duration, hold);
-  const quote = mode === 'image' ? imageQuote : videoQuote;
+  const selectedCharacter = (savedCharacters.data ?? []).find((item) => item.id === characterId) ?? null;
+  const characterSize = pixelsFor(imageRatio);
+  const characterQuote = mode === 'image' && selectedCharacter
+    ? quoteCharacterImage({
+      plan,
+      tier: fallbackTier(plan, characterTier),
+      references: true,
+      width: characterSize.width,
+      height: characterSize.height,
+    })
+    : null;
+  const quote = mode === 'image' ? (characterQuote ?? imageQuote) : videoQuote;
   const falReady = providers.data?.known ? providers.data.raw.fal === true : null;
   const prompt = mode === 'image' ? imagePrompt : videoPrompt;
   const meter = creditMeter(creditBalance);
@@ -198,7 +223,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
   const shortfall = overBudget && meter
     ? creditShortfallText({ remainingMonth: meter.remainingMonth, remainingDay: meter.remainingDay, dailyCap: meter.dailyCap })
     : '';
-  const ready = canGenerate({ prompt, uploading, quoteOk: quote.ok, falReady, busy }) && !overBudget;
+  const ready = canGenerate({ prompt, uploading: uploading || productBusy, quoteOk: quote.ok, falReady, busy }) && !overBudget;
   const showing = result?.mode === mode && !busy ? result : null;
   const showResolution = tier !== 'best';
   const meterText = creditsMeterText({
@@ -230,11 +255,11 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
 
   const running = useRef(false);
 
-  const run = async (nextMode: MediaMode, body: Record<string, unknown>) => {
+  const run = async (nextMode: MediaMode, body: Record<string, unknown>, route?: { name: string; scope: string }) => {
     if (running.current) return;
     running.current = true;
-    const scope = nextMode === 'image' ? IMAGE_SCOPE : VIDEO_SCOPE;
-    const name = nextMode === 'image' ? 'generate-ad-image' : 'generate-ad-video';
+    const scope = route?.scope ?? (nextMode === 'image' ? IMAGE_SCOPE : VIDEO_SCOPE);
+    const name = route?.name ?? (nextMode === 'image' ? 'generate-ad-image' : 'generate-ad-video');
     setMode(nextMode);
     setBusy(true);
     setError('');
@@ -269,7 +294,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
         setError(outcome.error);
         return;
       }
-      const urls = mediaResult(nextMode, outcome.data);
+      const urls = name === 'generate-character' ? characterPreviewUrls(outcome.data) : mediaResult(nextMode, outcome.data);
       if (!urls.length) {
         setError(nextMode === 'image' ? 'No image was returned.' : 'No video was returned.');
         return;
@@ -288,6 +313,29 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
 
   const generate = () => {
     if (!ready) return;
+    if (mode === 'image' && selectedCharacter) {
+      const scopeKey = `create-character:${selectedCharacter.id}`;
+      const existingCharacter = rememberedJob(scopeKey);
+      if (existingCharacter) {
+        void run(mode, { requestId: existingCharacter }, { name: 'generate-character', scope: scopeKey });
+        return;
+      }
+      const attempt = generationAttempt(scopeKey);
+      const body = characterStillRequest({
+        characterId: selectedCharacter.id,
+        prompt: generationPrompt(imagePrompt, style),
+        tier: fallbackTier(plan, characterTier),
+        width: characterSize.width,
+        height: characterSize.height,
+        productImagePath: productPath,
+        ugcLook: ugcLook || null,
+      });
+      void run(mode, { ...body, idempotencyKey: attempt.idempotencyKey, scopeKey: attempt.scopeKey }, {
+        name: 'generate-character',
+        scope: scopeKey,
+      });
+      return;
+    }
     const scope = mode === 'image' ? IMAGE_SCOPE : VIDEO_SCOPE;
     const existing = rememberedJob(scope);
     if (existing) {
@@ -299,6 +347,31 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
       : videoRequest({ prompt: videoPrompt, style: null, ratio: videoRatio, tier, resolution, duration, hold });
     const attempt = generationAttempt(scope);
     void run(mode, { ...fresh, idempotencyKey: attempt.idempotencyKey, scopeKey: attempt.scopeKey });
+  };
+
+  const addProduct = async (file: File | null) => {
+    if (!file) return;
+    if (!userId) {
+      toast({ title: 'Sign in to add a file', variant: 'destructive' });
+      return;
+    }
+    const problem = checkFile(file, 'image');
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    setProductBusy(true);
+    setError('');
+    try {
+      const attached = await uploadAttachment(userId, file, 'image', plan);
+      if (!mounted.current) return;
+      setProductPath(attached.path);
+      setProductName(attached.name);
+    } catch (failure) {
+      if (mounted.current) setError(messageOf(failure, 'The product photo was not uploaded.'));
+    } finally {
+      if (mounted.current) setProductBusy(false);
+    }
   };
 
   const addFiles = async (kind: 'image' | 'video', picked: File[]) => {
@@ -492,6 +565,30 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
               </div>
             )}
 
+            {mode === 'image' && (
+              <CharacterControls
+                characters={(savedCharacters.data ?? []).map((item) => ({
+                  id: item.id,
+                  name: item.name,
+                  kind: item.kind,
+                  brandLabel: item.brandLabel,
+                }))}
+                characterId={selectedCharacter ? characterId : ''}
+                onCharacterId={setCharacterId}
+                plan={plan}
+                tier={fallbackTier(plan, characterTier)}
+                onTier={setCharacterTier}
+                look={ugcLook}
+                onLook={setUgcLook}
+                productName={productName}
+                onProductFile={(file) => void addProduct(file)}
+                onClearProduct={() => { setProductPath(''); setProductName(''); }}
+                credits={characterQuote && characterQuote.ok ? characterQuote.credits : null}
+                showBestNote={characterBestNote}
+                onBestNote={setCharacterBestNote}
+              />
+            )}
+
             <div className="relative mt-4 flex flex-col rounded-2xl border border-white/10 bg-[#15151e]/90 px-4 pb-3 pt-4 transition focus-within:border-[#8b5cf6]/50">
               {prompt.length > 0 && (
                 <button
@@ -627,7 +724,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
                   ) : (
                     <>
                       <Chip label={style ? style.name : 'Style'} ariaLabel="Style" active={sheet === 'style'} icon={<Palette className="h-4 w-4" aria-hidden />} highlighted={!!style} onClick={() => setSheet(sheet === 'style' ? null : 'style')} />
-                      <div className="relative">
+                      {!selectedCharacter && <div className="relative">
                         <Chip label={String(count)} ariaLabel="Number of images" active={sheet === 'count'} icon={<ImageIcon className="h-4 w-4" aria-hidden />} onClick={() => setSheet(sheet === 'count' ? null : 'count')} />
                         {sheet === 'count' && (
                           <>
@@ -654,7 +751,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose }) => {
                             </div>
                           </>
                         )}
-                      </div>
+                      </div>}
                       <Chip label={imageRatio} ariaLabel="Size" active={sheet === 'image-size'} icon={<RatioIcon ratio={imageRatio} />} onClick={() => setSheet(sheet === 'image-size' ? null : 'image-size')} />
                     </>
                   )}

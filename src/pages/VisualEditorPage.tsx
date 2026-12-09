@@ -3740,6 +3740,7 @@ const EditorInner: React.FC = () => {
       header={!isMobile}
       padded={!isMobile}
       selectedUrl={selectionMediaUrl(selected)}
+      initialCharacterId={searchParams.get('character')}
       onAddImage={(url) => placeStudioResult(url, 'image')}
       onAddVideo={(url) => placeStudioResult(url, 'video')}
       onClose={closeStudio}
