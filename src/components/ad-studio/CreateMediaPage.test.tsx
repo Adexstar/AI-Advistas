@@ -63,8 +63,28 @@ vi.mock('@/lib/adStudio/styleStore', () => ({
   StyleStore: { list: async () => [] },
 }));
 
+const libraryState = vi.hoisted(() => ({
+  assets: [] as Array<Record<string, unknown>>,
+  isLoading: false,
+  isError: false,
+  refetch: vi.fn(),
+}));
+
+vi.mock('@/hooks/useMediaLibrary', () => ({
+  useMediaAssets: () => ({
+    data: libraryState.isLoading ? undefined : libraryState.assets,
+    isLoading: libraryState.isLoading,
+    isError: libraryState.isError,
+    refetch: libraryState.refetch,
+  }),
+}));
+
 import { CreateMediaPage, creditResetLabel, creditShortfallText, creditsFit, creditsMeterText, dailyCreditsText, dailyResetLabel } from './CreateMediaPage';
+import { Toaster } from '@/components/ui/toaster';
 import { uploadAttachment } from '@/lib/adStudio/uploads';
+import { downloadDataUrl } from '@/lib/adStudio/build';
+import { takePendingEditorUpload } from '@/lib/designHome';
+import { useLocation } from 'react-router-dom';
 import AdStudio from '@/pages/AdStudio';
 
 const PAGE_TITLE = 'Create an image or video';
@@ -82,6 +102,9 @@ function renderPage() {
 
 describe('Create image or video page', () => {
   beforeEach(() => {
+    libraryState.assets = [];
+    libraryState.isLoading = false;
+    libraryState.isError = false;
     planState.current = 'pro';
     planState.balance = { spentMonth: 12, monthlyAllowance: 2000, dailyCap: 400, plan: 'pro' };
     remembered.id = '';
@@ -470,5 +493,194 @@ describe('character picker', () => {
     expect(videoCall?.[1]).not.toHaveProperty('references');
     expect(JSON.stringify(videoCall?.[1])).not.toMatch(/kling|fal-ai|minimax|veo|endpoint/i);
     expect(await screen.findByLabelText('Generated video')).toBeInTheDocument();
+  });
+});
+
+function libraryFile(overrides: Record<string, unknown>) {
+  return {
+    user_id: 'user-1',
+    file_path: 'user-1/file.png',
+    file_url: 'https://cdn.example/file.png',
+    thumbnail_url: null,
+    file_size: 1200,
+    mime_type: 'image/png',
+    folder: null,
+    tags: [],
+    source: 'upload',
+    usage_count: 0,
+    favorite: false,
+    updated_at: '2026-12-01T00:00:00Z',
+    ...overrides,
+  };
+}
+
+function LocationProbe() {
+  const location = useLocation();
+  return <span data-testid="studio-location">{location.pathname}{location.search}</span>;
+}
+
+function renderLibraryPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <LocationProbe />
+        <Toaster />
+        <CreateMediaPage userId="user-1" onClose={vi.fn()} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('Ad Studio library drawer', () => {
+  beforeEach(() => {
+    planState.current = 'pro';
+    planState.balance = { spentMonth: 12, monthlyAllowance: 2000, dailyCap: 400, plan: 'pro' };
+    remembered.id = '';
+    characterState.list = [];
+    libraryState.isLoading = false;
+    libraryState.isError = false;
+    libraryState.refetch.mockReset();
+    libraryState.assets = [
+      libraryFile({
+        id: 'old-image',
+        name: 'bottle.png',
+        type: 'image',
+        file_url: 'https://cdn.example/bottle.png',
+        thumbnail_url: 'https://cdn.example/bottle-thumb.png',
+        file_path: 'user-1/bottle.png',
+        tags: ['marble counter prompt'],
+        created_at: '2026-12-01T00:00:00Z',
+      }),
+      libraryFile({
+        id: 'new-video',
+        name: 'pan.mp4',
+        type: 'video',
+        file_url: 'https://cdn.example/pan.mp4',
+        thumbnail_url: null,
+        mime_type: 'video/mp4',
+        tags: ['0:08'],
+        created_at: '2026-12-08T00:00:00Z',
+      }),
+    ];
+    invokeGeneration.mockReset();
+    vi.mocked(downloadDataUrl).mockClear();
+    invokeGeneration.mockResolvedValue({ data: { videoUrl: 'https://cdn.example/out.mp4' }, error: null, pending: false });
+  });
+
+  it('opens the library from Ad Studio and filters All, Images, and Videos', () => {
+    renderLibraryPage();
+    const trigger = screen.getByRole('button', { name: /Library/ });
+    expect(trigger).toHaveTextContent('2');
+    fireEvent.click(trigger);
+
+    const drawer = screen.getByRole('dialog', { name: 'Library' });
+    const names = within(drawer).getAllByTestId('library-asset-name').map((item) => item.textContent);
+    expect(names).toEqual(['pan.mp4', 'bottle.png']);
+    expect(within(drawer).getByText('0:08')).toBeInTheDocument();
+    expect(within(drawer).getAllByRole('link', { name: 'Open full Media Library' })[0]).toHaveAttribute('href', '/media-library');
+
+    fireEvent.click(within(drawer).getByRole('tab', { name: 'Images' }));
+    expect(within(drawer).getAllByTestId('library-asset-name').map((item) => item.textContent)).toEqual(['bottle.png']);
+    expect(within(drawer).queryByText('pan.mp4')).not.toBeInTheDocument();
+
+    fireEvent.click(within(drawer).getByRole('tab', { name: 'Videos' }));
+    expect(within(drawer).getAllByTestId('library-asset-name').map((item) => item.textContent)).toEqual(['pan.mp4']);
+
+    fireEvent.click(within(drawer).getByRole('tab', { name: 'All' }));
+    fireEvent.change(within(drawer).getByRole('textbox', { name: 'Search library' }), { target: { value: 'marble counter' } });
+    expect(within(drawer).getAllByTestId('library-asset-name').map((item) => item.textContent)).toEqual(['bottle.png']);
+  });
+
+  it('previews an image and a video without leaving Ad Studio', () => {
+    renderLibraryPage();
+    fireEvent.click(screen.getByRole('button', { name: /Library/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Preview bottle.png' }));
+    const imagePreview = screen.getByRole('dialog', { name: 'bottle.png' });
+    expect(within(imagePreview).getByRole('img', { name: 'bottle.png' })).toHaveAttribute('src', 'https://cdn.example/bottle.png');
+    fireEvent.click(within(imagePreview).getByRole('button', { name: 'Close' }));
+    expect(screen.getByRole('dialog', { name: 'Library' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'bottle.png' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Preview pan.mp4' }));
+    const videoPreview = screen.getByRole('dialog', { name: 'pan.mp4' });
+    const playback = within(videoPreview).getByLabelText('Preview pan.mp4');
+    expect(playback.tagName).toBe('VIDEO');
+    expect(playback).toHaveAttribute('controls');
+    expect(document.querySelector('[data-testid="ad-studio-library-drawer"]')).toBeTruthy();
+    expect(screen.getByTestId('studio-location')).toHaveTextContent('/');
+  });
+
+  it('uses a library image in Studio without clearing the prompt', async () => {
+    renderLibraryPage();
+    const prompt = screen.getByRole('textbox', { name: 'Describe an image' });
+    fireEvent.change(prompt, { target: { value: 'A glass bottle on marble' } });
+    fireEvent.click(screen.getByRole('button', { name: /Library/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Use bottle.png in Studio' }));
+
+    expect(screen.getByRole('textbox', { name: 'Describe an image' })).toHaveValue('A glass bottle on marble');
+    expect(screen.getByRole('tab', { name: 'Image' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('combobox', { name: 'Character' })).toHaveValue('');
+    expect(screen.queryByRole('dialog', { name: 'Library' })).not.toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'bottle.png' })).toBeInTheDocument();
+    expect(await screen.findByText('Added as an image reference')).toBeInTheDocument();
+  });
+
+  it('attaches a library image as the video start frame and keeps the prompt', async () => {
+    renderLibraryPage();
+    fireEvent.click(screen.getByRole('tab', { name: 'Video' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Describe the video' }), { target: { value: 'Slow pan across the bottle' } });
+    fireEvent.click(screen.getByRole('button', { name: /Library/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Use bottle.png in Studio' }));
+
+    expect(screen.getByRole('textbox', { name: 'Describe the video' })).toHaveValue('Slow pan across the bottle');
+    expect(screen.getByRole('tab', { name: 'Video' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('img', { name: 'bottle.png' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Library' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
+    expect(invokeGeneration).toHaveBeenCalledWith('generate-ad-video', expect.objectContaining({
+      firstFrame: 'https://cdn.example/bottle.png',
+    }), expect.anything());
+    const body = invokeGeneration.mock.calls[0][1] as { prompt: string };
+    expect(body.prompt).toContain('Slow pan across the bottle');
+    expect(await screen.findByLabelText('Generated video')).toBeInTheDocument();
+  });
+
+  it('downloads a file and opens it in the editor', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      blob: async () => new Blob(['img'], { type: 'image/png' }),
+    } as Response);
+    renderLibraryPage();
+    fireEvent.click(screen.getByRole('button', { name: /Library/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Download bottle.png' }));
+    expect(downloadDataUrl).toHaveBeenCalledWith('https://cdn.example/bottle.png', 'bottle.png');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open bottle.png in Editor' }));
+    await screen.findByText(/visual-editor/);
+    expect(screen.getByTestId('studio-location')).toHaveTextContent('/visual-editor?preset=instagramPortrait&upload=1');
+    const pending = takePendingEditorUpload();
+    expect(pending?.name).toBe('bottle.png');
+    expect(pending?.type).toBe('image/png');
+    fetchMock.mockRestore();
+  });
+
+  it('shows a shimmer while the library loads and an empty state when it is empty', () => {
+    libraryState.isLoading = true;
+    libraryState.assets = [];
+    const view = renderLibraryPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Library' }));
+    const loading = screen.getByTestId('library-loading');
+    expect(loading.querySelector('.adv-shimmer')).toBeTruthy();
+    expect(screen.queryByTestId('library-asset-name')).not.toBeInTheDocument();
+
+    view.unmount();
+    libraryState.isLoading = false;
+    libraryState.assets = [];
+    renderLibraryPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Library' }));
+    expect(screen.getByText('No images or videos yet')).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'Open full Media Library' }).length).toBeGreaterThan(0);
   });
 });
