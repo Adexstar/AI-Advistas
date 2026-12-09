@@ -8,11 +8,41 @@ export interface FalJobInput {
   images: string[];
   videoUrl?: string;
   speed?: 'turbo' | 'balanced';
+  /** Character identity for Best image and reference routes. Ignored on every other route. */
+  elements?: Array<{ frontalImageUrl: string; referenceImageUrls: string[] }>;
+}
+
+/** Extra angles sent with one character element. The frontal portrait is separate. */
+const ELEMENT_REFERENCE_LIMIT = 3;
+
+const ELEMENT_ENDPOINTS = new Set([
+  'fal-ai/kling-video/v3/pro/image-to-video',
+  'fal-ai/kling-video/o3/pro/reference-to-video',
+]);
+
+function characterElements(endpoint: string, job: FalJobInput): Array<{ frontal_image_url: string; reference_image_urls: string[] }> | undefined {
+  if (!ELEMENT_ENDPOINTS.has(endpoint)) return undefined;
+  const elements = (job.elements ?? []).flatMap((item) => {
+    const frontal = item.frontalImageUrl;
+    if (!frontal.startsWith('http')) return [];
+    const reference_image_urls = [...new Set((item.referenceImageUrls ?? []).filter((url) => url.startsWith('http') && url !== frontal))].slice(0, ELEMENT_REFERENCE_LIMIT);
+    return [{ frontal_image_url: frontal, reference_image_urls }];
+  });
+  return elements.length ? elements : undefined;
+}
+
+/** O3 reference and v3 image routes bind the first element as @Element1. */
+function withElementMention(prompt: string): string {
+  if (prompt.includes('@Element1')) return prompt;
+  const body = prompt.trim();
+  const line = 'The character is @Element1.';
+  return body ? `${line}\n${body}` : line;
 }
 
 export function falVideoBody(quote: Quote, job: FalJobInput): Record<string, unknown> {
   const endpoint = quote.endpoint || '';
-  const prompt = job.prompt;
+  const elements = characterElements(endpoint, job);
+  const prompt = elements ? withElementMention(job.prompt) : job.prompt;
   if (endpoint.includes('image-to-video') && !(job.images || []).some((url) => url.startsWith('http'))) {
     throw new Error('Add a photo or a video. Text alone cannot generate a video.');
   }
@@ -60,6 +90,7 @@ export function falVideoBody(quote: Quote, job: FalJobInput): Record<string, unk
       prompt,
       start_image_url: images[0],
       ...(images[1] ? { end_image_url: images[1] } : {}),
+      ...(elements ? { elements } : {}),
       duration: String(duration),
       generate_audio: true,
     };
@@ -68,6 +99,7 @@ export function falVideoBody(quote: Quote, job: FalJobInput): Record<string, unk
     return {
       prompt,
       image_urls: images,
+      ...(elements ? { elements } : {}),
       duration: String(duration),
       generate_audio: true,
     };

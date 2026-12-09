@@ -1,4 +1,5 @@
 import { supabase } from '@/integrations/supabase/client';
+import type { Json } from '@/integrations/supabase/types';
 import { CONSENT_MESSAGE, type CharacterConsent, type CharacterKind } from '@/lib/characters/guard';
 import { signedMediaUrl } from '@/lib/mediaUrl';
 
@@ -99,7 +100,7 @@ export async function saveCharacter(input: {
     reference_paths: input.referencePaths,
     identity_notes: input.identityNotes.trim() || null,
     voice_id: null,
-    consent: input.consent,
+    consent: input.consent as Json,
   });
   if (error) throw new Error(friendlyCharacterError(error, "Couldn't save this character."));
 }

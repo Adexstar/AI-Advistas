@@ -10,7 +10,7 @@ const planState = vi.hoisted(() => ({
   refresh: vi.fn(),
 }));
 const invokeGeneration = vi.hoisted(() => vi.fn());
-const characterState = vi.hoisted(() => ({ list: [] as Array<{ id: string; name: string; kind: 'person' | 'mascot' | 'product'; brandLabel: string | null }> }));
+const characterState = vi.hoisted(() => ({ list: [] as Array<{ id: string; name: string; kind: 'person' | 'mascot' | 'product'; brandLabel: string | null; portraitUrl?: string | null }> }));
 const uploadAttachment = vi.hoisted(() => vi.fn());
 
 vi.mock('@/hooks/useCharacters', () => ({
@@ -46,7 +46,7 @@ vi.mock('@/lib/adStudio/uploads', async () => {
 
 import { AIStudioDock } from './AIStudioDock';
 
-function renderDock() {
+function renderDock(props: { initialCharacterId?: string; initialMode?: 'image' | 'video' } = {}) {
   return render(
     <MemoryRouter>
       <AIStudioDock
@@ -55,6 +55,7 @@ function renderDock() {
         onAddImage={vi.fn()}
         onAddVideo={vi.fn()}
         onClose={vi.fn()}
+        {...props}
       />
     </MemoryRouter>,
   );
@@ -238,6 +239,7 @@ describe('AI Studio dock', () => {
     const body = invokeGeneration.mock.calls[0][1] as Record<string, unknown>;
     expect(body.videoUrl).toBeUndefined();
     expect(body).not.toHaveProperty('audio');
+    expect(body).not.toHaveProperty('characterId');
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove brush.png' }));
     expect(screen.queryByTestId('studio-reference')).not.toBeInTheDocument();
@@ -307,5 +309,30 @@ describe('AI Studio dock', () => {
     }), expect.anything());
     const dock = screen.getByTestId('ai-studio-dock');
     expect(dock.textContent?.toLowerCase()).not.toMatch(/kling|veo|runway|fal|endpoint|\bauto\b/);
+  });
+
+  it('animates an approved character frame from video mode', async () => {
+    characterState.list = [{ id: 'char-1', name: 'Mira Sol', kind: 'person', brandLabel: 'Northwind', portraitUrl: 'https://cdn.example/mira.png' }];
+    renderDock({ initialCharacterId: 'char-1', initialMode: 'video' });
+    const steps = await screen.findByRole('region', { name: 'Preview before video' });
+    expect(steps).toHaveTextContent('Step 1 — First frame');
+    expect(screen.getByText('Preview still uses 4 credits.')).toBeInTheDocument();
+    expect(screen.getByText('Realistic people in these photos are AI-generated.')).toBeInTheDocument();
+    expect(steps.textContent?.toLowerCase()).not.toMatch(/kling|veo|fal-ai|minimax|endpoint/);
+    expect(screen.queryByTestId('studio-video-hint')).not.toBeInTheDocument();
+    expect(screen.getByTestId('studio-create')).toBeDisabled();
+    expect(screen.getByTestId('studio-create')).toHaveTextContent('Generate · 20 credits');
+    fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'A slow turn toward the window' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Saved portrait' }));
+    expect(screen.getByTestId('studio-create')).toBeEnabled();
+    invokeGeneration.mockResolvedValueOnce({ data: { videoUrl: 'https://cdn.example/out.mp4' }, error: null, pending: false });
+    fireEvent.click(screen.getByTestId('studio-create'));
+    expect(invokeGeneration).toHaveBeenCalledWith('generate-ad-video', expect.objectContaining({
+      characterId: 'char-1',
+      firstFrame: 'https://cdn.example/mira.png',
+      tier: 'good',
+      duration: 5,
+    }), expect.anything());
+    expect(JSON.stringify(invokeGeneration.mock.calls[0][1])).not.toMatch(/kling|fal-ai|minimax|veo|endpoint/i);
   });
 });

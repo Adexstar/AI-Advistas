@@ -8,6 +8,23 @@ export function characterPhotoUrl(characterId: string): string {
   return `/visual-editor?${params.toString()}`;
 }
 
+/** Opens AI Studio in Video mode with this character selected. */
+export function characterVideoUrl(characterId: string): string {
+  const params = new URLSearchParams({
+    preset: 'instagramSquare',
+    studio: '1',
+    mode: 'video',
+    character: characterId,
+  });
+  return `/visual-editor?${params.toString()}`;
+}
+
+/** Opens the Ad Studio create page in Video mode with this character selected. */
+export function characterVideoCreateUrl(characterId: string): string {
+  const params = new URLSearchParams({ create: '1', mode: 'video', character: characterId });
+  return `/ad-studio?${params.toString()}`;
+}
+
 /** Opens the Ad Studio create page with this character selected. */
 export function characterCreateUrl(characterId: string): string {
   const params = new URLSearchParams({ create: '1', character: characterId });

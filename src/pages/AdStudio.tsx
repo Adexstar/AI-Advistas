@@ -22,6 +22,7 @@ import { generatePlan } from '@/lib/adStudio/generatePlan';
 import { buildAd, buildVariations, downloadDataUrl, renderForDownload, reviewFilmImageCount } from '@/lib/adStudio/build';
 import { fetchProviders, summarizeProviders, useProviders } from '@/lib/adStudio/providers';
 import { checkFile, imageUrlsOf, logoUrlOf, uploadAttachment } from '@/lib/adStudio/uploads';
+import { planSlug } from '@/services/billing/lockedPlan';
 import { editorTarget, formatById, sizeFor } from '@/lib/adStudio/formats';
 import type { BrandContext } from '@/lib/adStudio/compose';
 
@@ -292,7 +293,7 @@ const AdStudio: React.FC = () => {
       const local = URL.createObjectURL(file);
       setPending((list) => [...list, { id, kind, name: file.name, url: local, uploading: true }]);
       try {
-        const attached = await uploadAttachment(userId, file, kind);
+        const attached = await uploadAttachment(userId, file, kind, planSlug(currentPlan, true));
         const keep = kind === 'logo' ? sessionRef.current.files.filter((item) => item.kind !== 'logo') : sessionRef.current.files;
         edit({ files: [...keep, attached] });
       } catch (error) {
@@ -521,7 +522,7 @@ const AdStudio: React.FC = () => {
   if (createMedia) {
     return (
       <div className="flex min-h-full flex-1 flex-col" data-testid="ad-studio">
-        <CreateMediaPage userId={userId} initialCharacterId={searchParams.get('character')} onClose={() => setCreateMedia(false)} />
+        <CreateMediaPage userId={userId} initialCharacterId={searchParams.get('character')} initialMode={searchParams.get('mode') === 'video' ? 'video' : 'image'} onClose={() => setCreateMedia(false)} />
       </div>
     );
   }

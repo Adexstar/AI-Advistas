@@ -28,6 +28,8 @@ export function CharacterControls({
   onProductFile,
   onClearProduct,
   credits,
+  creditsText,
+  tierLabel,
   showBestNote,
   onBestNote,
 }: {
@@ -43,6 +45,9 @@ export function CharacterControls({
   onProductFile: (file: File | null) => void;
   onClearProduct: () => void;
   credits: number | null;
+  /** Replaces the default credit line. Image mode leaves this empty. */
+  creditsText?: string | null;
+  tierLabel?: string;
   showBestNote: boolean;
   onBestNote: (open: boolean) => void;
 }) {
@@ -70,7 +75,8 @@ export function CharacterControls({
 
       {selected && (
         <>
-          <div className="flex flex-wrap gap-1.5" aria-label="Character tier">
+          {tierLabel && <p className="text-[12px] font-medium text-white/70">{tierLabel}</p>}
+          <div className="flex flex-wrap gap-1.5" aria-label={tierLabel || 'Character tier'}>
             {(['good', 'better', 'best'] as Tier[]).map((item) => {
               const locked = !allowed.includes(item);
               return (
@@ -144,7 +150,7 @@ export function CharacterControls({
             ))}
           </div>
 
-          {credits != null && <p className="text-[12.5px] text-white/70">{creditsLine(credits)}</p>}
+          {creditsText ? <p className="text-[12.5px] text-white/70">{creditsText}</p> : credits != null && <p className="text-[12.5px] text-white/70">{creditsLine(credits)}</p>}
           {selected.kind === 'person' && <p className="text-[12px] leading-snug text-white/55">{AI_PERSON_DISCLOSURE}</p>}
         </>
       )}

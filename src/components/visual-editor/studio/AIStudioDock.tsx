@@ -9,8 +9,11 @@ import { useProviders } from '@/lib/adStudio/providers';
 import { ACCEPT, checkFile, isStorageFullMessage, uploadAttachment } from '@/lib/adStudio/uploads';
 import { creditMeter, creditResetLabel, creditShortfallText, creditsFit, creditsMeterText, dailyCreditsText, dailyResetLabel } from '@/components/ad-studio/CreateMediaPage';
 import { CharacterControls } from '@/components/characters/CharacterControls';
+import { CharacterVideoSteps } from '@/components/characters/CharacterVideoSteps';
 import { useCharacters } from '@/hooks/useCharacters';
+import { useCharacterFrames } from '@/hooks/useCharacterFrames';
 import { characterPreviewUrls, characterStillRequest } from '@/lib/characters/request';
+import { framesForVideo, previewCreditsLabel, withCharacterId } from '@/lib/characters/videoFlow';
 import type { UgcLook } from '@/lib/characters/looks';
 import { pixelsFor } from '@/lib/adStudio/createMedia';
 import { quoteCharacterImage } from '@/services/billing/lockedPlan';
@@ -44,6 +47,7 @@ export const AIStudioDock: React.FC<{
   padded?: boolean;
   selectedUrl?: string | null;
   initialCharacterId?: string | null;
+  initialMode?: StudioMode;
   onAddImage: (url: string) => void;
   onAddVideo: (url: string) => void;
   onClose?: () => void;
@@ -55,6 +59,7 @@ export const AIStudioDock: React.FC<{
   padded = true,
   selectedUrl,
   initialCharacterId,
+  initialMode,
   onAddImage,
   onAddVideo,
   onClose,
@@ -84,6 +89,9 @@ export const AIStudioDock: React.FC<{
   const [productName, setProductName] = useState('');
   const [productBusy, setProductBusy] = useState(false);
   const [characterBestNote, setCharacterBestNote] = useState(false);
+  const [approvedFrame, setApprovedFrame] = useState<{ url: string; label: string } | null>(null);
+  const [previewUrl, setPreviewUrl] = useState('');
+  const [previewBusy, setPreviewBusy] = useState(false);
   const savedCharacters = useCharacters(!!user);
   const photoRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLInputElement>(null);
@@ -98,33 +106,41 @@ export const AIStudioDock: React.FC<{
   useEffect(() => {
     try {
       const raw = sessionStorage.getItem(DRAFT_KEY);
-      if (!raw) return;
-      const saved = JSON.parse(raw) as { prompt?: string; mode?: StudioMode };
-      sessionStorage.removeItem(DRAFT_KEY);
-      if (typeof saved.prompt === 'string') setPrompt(saved.prompt);
-      if (!initialCharacterId && (saved.mode === 'video' || saved.mode === 'image')) setMode(saved.mode);
+      if (raw) {
+        const saved = JSON.parse(raw) as { prompt?: string; mode?: StudioMode };
+        sessionStorage.removeItem(DRAFT_KEY);
+        if (typeof saved.prompt === 'string') setPrompt(saved.prompt);
+        if (!initialCharacterId && initialMode !== 'video' && (saved.mode === 'video' || saved.mode === 'image')) setMode(saved.mode);
+      }
     } catch { /* a bad draft should not block the panel */ }
-    if (initialCharacterId) {
-      setMode('image');
-      setCharacterId(initialCharacterId);
-    }
-  }, [initialCharacterId]);
+    if (initialCharacterId) setCharacterId(initialCharacterId);
+    if (initialMode === 'video') setMode('video');
+    else if (initialCharacterId) setMode('image');
+  }, [initialCharacterId, initialMode]);
+
+  useEffect(() => {
+    setApprovedFrame(null);
+    setPreviewUrl('');
+  }, [characterId]);
 
   const hold = referenceHold(references);
   const kind = attachmentKind(hold.photos.length, Boolean(hold.videoUrl));
   const settledTier = fallbackTier(plan, settings.tier);
   const legal = legalVideoSettings(plan, { ...settings, tier: settledTier }, kind === 'mixed' ? 'video' : kind);
+  const selectedCharacter = (savedCharacters.data ?? []).find((item) => item.id === characterId) ?? null;
+  const characterVideo = mode === 'video' && !!selectedCharacter;
+  const savedFrames = useCharacterFrames(characterVideo ? selectedCharacter : null);
+  const framePhotos = approvedFrame ? framesForVideo(approvedFrame.url, hold.photos) : [];
   const studioQuote = quoteStudio({
     plan,
     mode,
     aspect,
     settings,
-    photoCount: hold.photos.length,
-    hasVideo: Boolean(hold.videoUrl),
+    photoCount: characterVideo ? Math.max(framePhotos.length, 1) : hold.photos.length,
+    hasVideo: characterVideo ? false : Boolean(hold.videoUrl),
   });
-  const selectedCharacter = (savedCharacters.data ?? []).find((item) => item.id === characterId) ?? null;
   const characterSize = pixelsFor(aspect);
-  const characterQuote = mode === 'image' && selectedCharacter
+  const stillQuote = selectedCharacter
     ? quoteCharacterImage({
       plan,
       tier: fallbackTier(plan, characterTier),
@@ -133,6 +149,7 @@ export const AIStudioDock: React.FC<{
       height: characterSize.height,
     })
     : null;
+  const characterQuote = mode === 'image' ? stillQuote : null;
   const quote = characterQuote ?? studioQuote;
   const falReady = providers.data?.known ? providers.data.raw.fal === true : null;
   const meter = creditMeter(creditBalance);
@@ -142,11 +159,15 @@ export const AIStudioDock: React.FC<{
   const shortfall = overBudget && meter
     ? creditShortfallText({ remainingMonth: meter.remainingMonth, remainingDay: meter.remainingDay, dailyCap: meter.dailyCap })
     : '';
-  const hasReference = hold.photos.length > 0 || Boolean(hold.videoUrl);
+  const hasReference = characterVideo
+    ? Boolean(approvedFrame?.url.startsWith('http'))
+    : hold.photos.length > 0 || Boolean(hold.videoUrl);
+  const stillCredits = stillQuote?.ok ? stillQuote.credits : null;
+  const stillOver = stillCredits != null && meter !== null && !creditsFit(stillCredits, meter.remainingMonth, meter.remainingDay);
   const ready = canSendStudio({
     mode,
     prompt,
-    busy,
+    busy: busy || previewBusy,
     uploading: hold.uploading || productBusy,
     hasReference,
     quoteOk: quote.ok,
@@ -158,7 +179,7 @@ export const AIStudioDock: React.FC<{
     allowance: meter?.allowance ?? null,
     uses: credits,
   });
-  const showVideoHint = mode === 'video' && !hasReference && !hold.uploading;
+  const showVideoHint = mode === 'video' && !hasReference && !hold.uploading && !selectedCharacter;
   const quoteMessage = quoteMessageOf(quote, showVideoHint);
 
   const resolutions = useMemo(() => resolutionChoices(plan, legal.tier), [plan, legal.tier]);
@@ -336,22 +357,25 @@ export const AIStudioDock: React.FC<{
         ]);
         setSettingsOpen(false);
       } else {
-        const { data, error: videoError, pending } = await invokeGeneration('generate-ad-video', resumeBody(scope, {
+        const videoScope = selectedCharacter ? `editor-video:${selectedCharacter.id}:${prompt.slice(0, 40)}` : scope;
+        const videoAttempt = selectedCharacter ? generationAttempt(videoScope) : attempt;
+        const photos = selectedCharacter && approvedFrame ? framesForVideo(approvedFrame.url, hold.photos) : hold.photos;
+        const { data, error: videoError, pending } = await invokeGeneration('generate-ad-video', resumeBody(videoScope, withCharacterId({
           ...studioVideoBody({
             prompt,
             aspect,
             settings: legal,
-            photos: hold.photos,
-            videoUrl: hold.videoUrl,
+            photos,
+            videoUrl: selectedCharacter ? '' : hold.videoUrl,
           }),
-          idempotencyKey: attempt.idempotencyKey,
-          scopeKey: attempt.scopeKey,
-        }), keepWatching(scope, () => mounted.current, () => setStatus('Still rendering…')));
+          idempotencyKey: videoAttempt.idempotencyKey,
+          scopeKey: videoAttempt.scopeKey,
+        }, selectedCharacter?.id)), keepWatching(videoScope, () => mounted.current, () => setStatus('Still rendering…')));
         if (pending) {
           setStatus('Still rendering…');
           return;
         }
-        generationDone(scope);
+        generationDone(videoScope);
         if (isStorageFullPayload(data) || (videoError && isStorageFullMessage(videoError))) {
           setStorageBlock(creditsReturnedOf(data));
           setError('');
@@ -379,6 +403,53 @@ export const AIStudioDock: React.FC<{
       }
     } finally {
       setBusy(false);
+    }
+  };
+
+  const generatePreview = async () => {
+    if (!selectedCharacter || previewBusy || busy || !prompt.trim() || !stillQuote?.ok) return;
+    const scopeKey = `editor-video-preview:${selectedCharacter.id}`;
+    const attempt = generationAttempt(scopeKey);
+    setPreviewBusy(true);
+    setError('');
+    setStorageBlock(null);
+    setStatus('Creating preview…');
+    try {
+      const { data, error: previewError, pending } = await invokeGeneration('generate-character', resumeBody(scopeKey, {
+        ...characterStillRequest({
+          characterId: selectedCharacter.id,
+          prompt,
+          tier: fallbackTier(plan, characterTier),
+          width: characterSize.width,
+          height: characterSize.height,
+          productImagePath: productPath,
+          ugcLook: ugcLook || null,
+        }),
+        idempotencyKey: attempt.idempotencyKey,
+        scopeKey: attempt.scopeKey,
+      }), keepWatching(scopeKey, () => mounted.current, () => setStatus('Still rendering…')));
+      if (pending) {
+        setStatus('Still rendering…');
+        return;
+      }
+      generationDone(scopeKey);
+      if (isStorageFullPayload(data) || (previewError && isStorageFullMessage(previewError))) {
+        setStorageBlock(creditsReturnedOf(data));
+        setError('');
+        setStatus('');
+        return;
+      }
+      const urls = characterPreviewUrls(data);
+      if (previewError || !urls[0]) throw new Error(previewError || 'No image was returned.');
+      setPreviewUrl(urls[0]);
+      refresh();
+      setStatus('');
+    } catch (failure) {
+      generationDone(scopeKey);
+      setStatus('');
+      setError(failure instanceof Error ? failure.message : 'Create failed.');
+    } finally {
+      setPreviewBusy(false);
     }
   };
 
@@ -438,29 +509,29 @@ export const AIStudioDock: React.FC<{
             </div>
           )}
 
-          {mode === 'image' && (
-            <CharacterControls
-              characters={(savedCharacters.data ?? []).map((item) => ({
-                id: item.id,
-                name: item.name,
-                kind: item.kind,
-                brandLabel: item.brandLabel,
-              }))}
-              characterId={selectedCharacter ? characterId : ''}
-              onCharacterId={(id) => { setCharacterId(id); if (id) setMode('image'); }}
-              plan={plan}
-              tier={fallbackTier(plan, characterTier)}
-              onTier={setCharacterTier}
-              look={ugcLook}
-              onLook={setUgcLook}
-              productName={productName}
-              onProductFile={(file) => void addProduct(file)}
-              onClearProduct={() => { setProductPath(''); setProductName(''); }}
-              credits={characterQuote && characterQuote.ok ? characterQuote.credits : null}
-              showBestNote={characterBestNote}
-              onBestNote={setCharacterBestNote}
-            />
-          )}
+          <CharacterControls
+            characters={(savedCharacters.data ?? []).map((item) => ({
+              id: item.id,
+              name: item.name,
+              kind: item.kind,
+              brandLabel: item.brandLabel,
+            }))}
+            characterId={selectedCharacter ? characterId : ''}
+            onCharacterId={setCharacterId}
+            plan={plan}
+            tier={fallbackTier(plan, characterTier)}
+            onTier={setCharacterTier}
+            look={ugcLook}
+            onLook={setUgcLook}
+            productName={productName}
+            onProductFile={(file) => void addProduct(file)}
+            onClearProduct={() => { setProductPath(''); setProductName(''); }}
+            credits={mode === 'image' && characterQuote && characterQuote.ok ? characterQuote.credits : null}
+            creditsText={characterVideo ? previewCreditsLabel(stillCredits) : null}
+            tierLabel={characterVideo ? 'Preview quality' : undefined}
+            showBestNote={characterBestNote}
+            onBestNote={setCharacterBestNote}
+          />
 
           <textarea
             aria-label="Prompt"
@@ -486,7 +557,7 @@ export const AIStudioDock: React.FC<{
                 {addMenu && (
                   <div role="menu" className="absolute bottom-10 left-0 z-20 w-52 rounded-xl border border-[#333] bg-[#1A1A1A] p-1 text-left shadow-xl">
                     <MenuRow label="Add a photo" onClick={() => photoRef.current?.click()} />
-                    <MenuRow label="Add a video" onClick={() => videoRef.current?.click()} />
+                    {!characterVideo && <MenuRow label="Add a video" onClick={() => videoRef.current?.click()} />}
                     <MenuRow label="Use selected on canvas" onClick={useSelected} />
                   </div>
                 )}
@@ -542,6 +613,19 @@ export const AIStudioDock: React.FC<{
             </button>
           </div>
         </div>
+
+        {characterVideo && (
+          <CharacterVideoSteps
+            frames={savedFrames}
+            previewUrl={previewUrl}
+            approvedUrl={approvedFrame?.url ?? ''}
+            stillCredits={stillCredits}
+            previewBusy={previewBusy}
+            previewDisabled={!prompt.trim() || busy || previewBusy || !stillQuote?.ok || stillOver}
+            onUseFrame={(frame) => setApprovedFrame({ url: frame.url, label: frame.label })}
+            onGeneratePreview={() => void generatePreview()}
+          />
+        )}
 
         {showVideoHint && <p data-testid="studio-video-hint" className="mt-2.5 shrink-0 px-0.5 text-xs leading-snug text-[#a5aab5]">{VIDEO_HINT}</p>}
         {quoteMessage && <p className="mt-2.5 shrink-0 px-0.5 text-xs leading-snug text-[#a5aab5]">{quoteMessage}</p>}
