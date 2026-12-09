@@ -18,6 +18,11 @@ export const ENDPOINTS: Record<VideoMode, Record<Tier, string>> = {
     better: 'alibaba/wan-3.0/reference-to-video',
     best: 'fal-ai/kling-video/o3/pro/reference-to-video',
   },
+  motion: {
+    good: '',
+    better: 'fal-ai/kling-video/v2.6/standard/motion-control',
+    best: 'fal-ai/kling-video/v3/pro/motion-control',
+  },
 };
 
 /** List cost in USD per second. Stored by the migration, not shipped to the browser. */
@@ -36,6 +41,11 @@ export const VIDEO_COST: Record<VideoMode, Record<Tier, Record<Resolution, numbe
     good: { '480p': 0.05, '720p': 0.08 },
     better: { '480p': 0.05, '720p': 0.1 },
     best: { '480p': 0.14, '720p': 0.14 },
+  },
+  motion: {
+    good: { '480p': 0, '720p': 0 },
+    better: { '480p': 0, '720p': 0 },
+    best: { '480p': 0, '720p': 0 },
   },
 };
 

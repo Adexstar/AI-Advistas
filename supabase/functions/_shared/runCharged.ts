@@ -162,9 +162,9 @@ function logGeneration(gate: BeginOk, status: string, errorCode: string | null, 
   }
 }
 
-function refundedBody(credits: number): Record<string, unknown> {
+function refundedBody(credits: number, reason?: string): Record<string, unknown> {
   return {
-    error: refundNotice(credits),
+    error: reason === MESSAGES.motionBody ? MESSAGES.motionBody : refundNotice(credits),
     code: 'refunded',
     status: 'refunded',
     creditsRestored: credits > 0,
@@ -238,7 +238,7 @@ async function refund(
 ): Promise<ClientResult> {
   const failed = await settleOrFail(deps, gate, 'failed', { error: reason, errorCode }, started);
   if (failed) return { ...failed, providerCalls };
-  return { http, providerCalls, body: refundedBody(gate.credits) };
+  return { http, providerCalls, body: refundedBody(gate.credits, reason) };
 }
 
 function clientBody(gate: BeginOk, status: string, asset: unknown, requestId?: string | null): Record<string, unknown> {

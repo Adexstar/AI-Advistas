@@ -70,6 +70,13 @@ const libraryState = vi.hoisted(() => ({
   refetch: vi.fn(),
 }));
 
+const readVideoDuration = vi.hoisted(() => vi.fn(async () => 6));
+
+vi.mock('@/lib/adStudio/motion', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/adStudio/motion')>('@/lib/adStudio/motion');
+  return { ...actual, readVideoDuration };
+});
+
 vi.mock('@/hooks/useMediaLibrary', () => ({
   useMediaAssets: () => ({
     data: libraryState.isLoading ? undefined : libraryState.assets,
@@ -111,6 +118,9 @@ describe('Create image or video page', () => {
     characterState.list = [];
     invokeGeneration.mockReset();
     generationDone.mockReset();
+    readVideoDuration.mockReset();
+    readVideoDuration.mockResolvedValue(6);
+    vi.mocked(uploadAttachment).mockClear();
     planState.refresh.mockReset();
     invokeGeneration.mockResolvedValue({ data: { imageUrl: 'https://cdn.example/out.png', images: ['https://cdn.example/out.png'] }, error: null, pending: false });
   });
@@ -494,6 +504,62 @@ describe('character picker', () => {
     expect(JSON.stringify(videoCall?.[1])).not.toMatch(/kling|fal-ai|minimax|veo|endpoint/i);
     expect(await screen.findByLabelText('Generated video')).toBeInTheDocument();
   });
+
+  it('locks copy motion on the free plan', () => {
+    planState.current = 'free';
+    planState.balance = { spentMonth: 0, monthlyAllowance: 100, dailyCap: 40, plan: 'free' };
+    renderPage();
+    fireEvent.click(screen.getByRole('tab', { name: 'Video' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Copy motion' }));
+    const panel = screen.getByRole('region', { name: 'Copy motion' });
+    expect(panel).toHaveTextContent('Copy motion starts on Starter.');
+    expect(within(panel).getByRole('link', { name: 'Upgrade' })).toHaveAttribute('href', '/billing');
+    expect(screen.getByRole('button', { name: 'Generate' })).toBeDisabled();
+    expect(within(panel).queryByRole('button', { name: 'Better' })).not.toBeInTheDocument();
+    expect(panel.textContent).not.toMatch(/kling|fal-ai|endpoint/i);
+  });
+
+  it('stops a starter clip over 8 seconds and prices a 6 second copy at 60 credits', async () => {
+    planState.current = 'starter';
+    planState.balance = { spentMonth: 0, monthlyAllowance: 500, dailyCap: 150, plan: 'starter' };
+    characterState.list = [{ id: 'char-1', name: 'Mira Sol', kind: 'person', brandLabel: null, portraitUrl: 'https://cdn.example/mira.png' }];
+    renderPage();
+    fireEvent.click(screen.getByRole('tab', { name: 'Video' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Copy motion' }));
+    const panel = screen.getByRole('region', { name: 'Copy motion' });
+    expect(panel).toHaveTextContent('Starter can copy up to 8 seconds.');
+    expect(panel).toHaveTextContent('The person\'s head and upper body must be visible in the reference video.');
+    expect(panel).toHaveTextContent('Realistic people in these videos are AI-generated.');
+
+    readVideoDuration.mockResolvedValueOnce(12);
+    fireEvent.change(within(panel).getByLabelText('Reference video'), {
+      target: { files: [new File(['clip'], 'long.mp4', { type: 'video/mp4' })] },
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Starter can copy up to 8 seconds.');
+    expect(uploadAttachment).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Character' }), { target: { value: 'char-1' } });
+    readVideoDuration.mockResolvedValueOnce(6);
+    fireEvent.change(within(panel).getByLabelText('Reference video'), {
+      target: { files: [new File(['clip'], 'move.mp4', { type: 'video/mp4' })] },
+    });
+    const generate = await screen.findByRole('button', { name: 'Generate · 60 credits' });
+    expect(generate).toBeEnabled();
+    expect(uploadAttachment).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(panel).getByRole('switch', { name: /Keep original sound/ }));
+    fireEvent.click(generate);
+    expect(invokeGeneration).toHaveBeenCalledWith('generate-ad-video', expect.objectContaining({
+      mode: 'motion',
+      tier: 'better',
+      duration: 6,
+      characterOrientation: 'image',
+      keepOriginalSound: false,
+      characterId: 'char-1',
+      videoPath: 'path',
+      resolution: '480p',
+    }), expect.anything());
+    expect(JSON.stringify(invokeGeneration.mock.calls.at(-1)?.[1])).not.toMatch(/kling|fal-ai|endpoint/i);
+  });
 });
 
 function libraryFile(overrides: Record<string, unknown>) {
@@ -682,5 +748,31 @@ describe('Ad Studio library drawer', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Library' }));
     expect(screen.getByText('No images or videos yet')).toBeInTheDocument();
     expect(screen.getAllByRole('link', { name: 'Open full Media Library' }).length).toBeGreaterThan(0);
+  });
+
+  it('attaches a library video as the copy-motion reference and prices Best at 22 credits a second', () => {
+    characterState.list = [{ id: 'char-1', name: 'Mira Sol', kind: 'person', brandLabel: null, portraitUrl: 'https://cdn.example/mira.png' }];
+    renderLibraryPage();
+    fireEvent.click(screen.getByRole('tab', { name: 'Video' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Copy motion' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Character' }), { target: { value: 'char-1' } });
+    const panel = screen.getByRole('region', { name: 'Copy motion' });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Library' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Use pan.mp4 in Studio' }));
+    expect(panel).toHaveTextContent('pan.mp4');
+    expect(panel).toHaveTextContent('8s');
+    expect(screen.getByRole('button', { name: 'Generate · 80 credits' })).toBeEnabled();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Best' }));
+    expect(screen.getByRole('button', { name: 'Generate · 176 credits' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Generate · 176 credits' }));
+    expect(invokeGeneration).toHaveBeenCalledWith('generate-ad-video', expect.objectContaining({
+      mode: 'motion',
+      tier: 'best',
+      duration: 8,
+      characterOrientation: 'image',
+      keepOriginalSound: true,
+      videoPath: 'user-1/file.png',
+      videoUrl: 'https://cdn.example/pan.mp4',
+    }), expect.anything());
   });
 });

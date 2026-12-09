@@ -3741,7 +3741,8 @@ const EditorInner: React.FC = () => {
       padded={!isMobile}
       selectedUrl={selectionMediaUrl(selected)}
       initialCharacterId={searchParams.get('character')}
-      initialMode={searchParams.get('mode') === 'video' ? 'video' : undefined}
+      initialMode={searchParams.get('mode') === 'video' || searchParams.get('motion') === '1' ? 'video' : undefined}
+      initialMotion={searchParams.get('motion') === '1'}
       onAddImage={(url) => placeStudioResult(url, 'image')}
       onAddVideo={(url) => placeStudioResult(url, 'video')}
       onClose={closeStudio}

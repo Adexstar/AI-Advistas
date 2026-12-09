@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { MESSAGES } from '@/services/billing/lockedPlan';
 import { attemptKeys, followGeneration, generationAttempt, generationDone, rememberJob, rememberedJob, resumeBody } from './invokeGeneration';
 
 describe('followGeneration', () => {
@@ -147,6 +148,22 @@ describe('followGeneration', () => {
     expect(result.pending).toBe(false);
     expect(result.error).toBe(message);
     expect(result.error).not.toBe('Generation failed. Your 20 credits were returned.');
+  });
+
+  it('keeps the copy-motion tracking message when the hold is returned', async () => {
+    const result = await followGeneration(async () => ({
+      data: {
+        status: 'refunded',
+        code: 'refunded',
+        creditsReturned: 60,
+        error: MESSAGES.motionBody,
+      },
+      error: null,
+    }), { prompt: 'Hold the bottle', idempotencyKey: 'once' }, { timeoutMs: 60_000, now: () => 0, sleep: async () => undefined });
+
+    expect(result.pending).toBe(false);
+    expect(result.error).toBe(MESSAGES.motionBody);
+    expect(result.error).not.toMatch(/fal|kling|endpoint/i);
   });
 
   it('stops when the ledger row is refunded', async () => {

@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { Archive, ImageIcon, Plus, UserRound } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { characterPhotoUrl, characterVideoUrl } from '@/lib/characters/routes';
+import { characterMotionUrl, characterPhotoUrl, characterVideoUrl } from '@/lib/characters/routes';
 import type { CharacterKind } from '@/lib/characters/guard';
 import { atCharacterLimit, CHARACTER_LIMITS, storageUpgradeLabel, type PlanSlug } from '@/services/billing/lockedPlan';
 
@@ -88,6 +88,9 @@ export function CharactersTab({
                   </Link>
                   <Link to={characterVideoUrl(character.id)} className="text-sm font-medium text-primary hover:underline">
                     Video with character
+                  </Link>
+                  <Link to={characterMotionUrl(character.id)} className="text-sm font-medium text-primary hover:underline">
+                    Copy motion
                   </Link>
                 </div>
                 <button

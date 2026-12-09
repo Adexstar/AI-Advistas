@@ -1,6 +1,6 @@
 import { supabase } from '@/integrations/supabase/client';
 import { messageFromBody, readEdgePayload } from '@/services/edgeError';
-import { refundNotice } from '@/services/billing/lockedPlan';
+import { MESSAGES, refundNotice } from '@/services/billing/lockedPlan';
 
 const inflight = new Map<string, string>();
 
@@ -181,6 +181,7 @@ function failureText(data: Record<string, unknown> | null): string {
 
 function refundText(data: Record<string, unknown> | null): string | null {
   if (!data || data.code === 'storage_full') return null;
+  if (data.error === MESSAGES.motionBody) return MESSAGES.motionBody;
   if (typeof data.creditsReturned !== 'number' || !Number.isFinite(data.creditsReturned)) return null;
   if (data.code !== 'refunded' && data.status !== 'refunded' && data.status !== 'failed') return null;
   return refundNotice(data.creditsReturned);

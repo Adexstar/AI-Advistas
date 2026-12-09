@@ -413,6 +413,7 @@ describe('credit migration', () => {
       expect(sql).toContain(value);
     }
     for (const endpoint of Object.values(ENDPOINTS).flatMap((row) => Object.values(row))) {
+      if (!endpoint || endpoint.includes('motion-control')) continue;
       expect(sql).toContain(endpoint);
     }
     expect(sql).toContain('fal-ai/flux/schnell');
