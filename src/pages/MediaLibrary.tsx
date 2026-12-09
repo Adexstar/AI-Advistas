@@ -53,6 +53,8 @@ import { StorageFullNotice } from '@/components/billing/StorageFullNotice';
 import { isStorageFullMessage } from '@/lib/adStudio/uploads';
 import { MEDIA_STORAGE_BYTES, formatStorageAmount, formatStorageUsage, storageUpgradeLabel, type PlanSlug } from '@/services/billing/lockedPlan';
 import { usePlan } from '@/hooks/usePlan';
+import { useCharacters } from '@/hooks/useCharacters';
+import { CharactersPanel } from '@/components/characters/CharactersPanel';
 import { cn } from '@/lib/utils';
 import { Link, useNavigate } from 'react-router-dom';
 
@@ -201,6 +203,7 @@ const MediaLibrary: React.FC = () => {
   const plan = (currentPlan || 'free') as PlanSlug;
   const storage = useMediaStorage();
   const { data: assets = [], isLoading, error, refetch } = useMediaAssets();
+  const characters = useCharacters();
   const { data: folders = [] } = useMediaFolders();
   const createFolder = useCreateFolder();
   const uploadAssets = useUploadAssets();
@@ -226,8 +229,9 @@ const MediaLibrary: React.FC = () => {
       video: assets.filter((a) => a.type === 'video').length,
       audio: assets.filter((a) => a.type === 'audio').length,
       favorites: assets.filter((a) => a.favorite).length,
+      characters: characters.data?.length ?? 0,
     };
-  }, [assets]);
+  }, [assets, characters.data]);
 
   const libraryBytes = useMemo(() => assets.reduce((s, a) => s + (a.file_size || 0), 0), [assets]);
   const quotaBytes = storage.data?.quotaBytes ?? MEDIA_STORAGE_BYTES[plan];
@@ -430,6 +434,7 @@ const MediaLibrary: React.FC = () => {
               ['video', 'Videos', counts.video],
               ['audio', 'Audio', counts.audio],
               ['favorites', 'Favorites', counts.favorites],
+              ['characters', 'Characters', counts.characters],
             ].map(([val, label, n]) => (
               <TabsTrigger
                 key={val as string}
@@ -472,7 +477,9 @@ const MediaLibrary: React.FC = () => {
       </Card>
 
       {/* Loading / Error / Grid */}
-      {isLoading ? (
+      {tab === 'characters' ? (
+        <CharactersPanel />
+      ) : isLoading ? (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
           {Array.from({ length: 10 }).map((_, i) => (
             <div key={i}>

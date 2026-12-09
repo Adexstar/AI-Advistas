@@ -74,7 +74,7 @@ const AdStudio: React.FC = () => {
   const [confirmRegen, setConfirmRegen] = useState(false);
   const [busy, setBusy] = useState<null | 'variations' | 'download'>(null);
   const [booted, setBooted] = useState(false);
-  const [createMedia, setCreateMedia] = useState(false);
+  const [createMedia, setCreateMedia] = useState(() => searchParams.get('create') === '1');
   const runRef = useRef(0);
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
@@ -521,7 +521,7 @@ const AdStudio: React.FC = () => {
   if (createMedia) {
     return (
       <div className="flex min-h-full flex-1 flex-col" data-testid="ad-studio">
-        <CreateMediaPage userId={userId} onClose={() => setCreateMedia(false)} />
+        <CreateMediaPage userId={userId} initialCharacterId={searchParams.get('character')} onClose={() => setCreateMedia(false)} />
       </div>
     );
   }

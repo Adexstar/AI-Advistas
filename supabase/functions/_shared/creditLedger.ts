@@ -3,8 +3,8 @@
 // and returned in full when the provider fails.
 
 import {
-  ALLOWANCES, MESSAGES, quoteCopy, quoteImage, quoteVideo,
-  type ImageRequest, type PlanSlug, type Quote, type VideoRequest,
+  ALLOWANCES, MESSAGES, quoteCharacterImage, quoteCopy, quoteImage, quoteVideo,
+  type ImageRequest, type PlanSlug, type Quote, type Tier, type VideoRequest,
 } from './lockedPlan.ts';
 
 export type LedgerStatus = 'pending' | 'success' | 'failed' | 'refunded';
@@ -53,9 +53,10 @@ export interface BeginInput {
   userId: string;
   plan: PlanSlug;
   now?: Date;
-  job: 'video' | 'image' | 'ad_copy';
+  job: 'video' | 'image' | 'ad_copy' | 'character_image';
   video?: VideoRequest;
   image?: ImageRequest;
+  character?: { tier: Tier };
   idempotencyKey: string;
   scopeKey?: string | null;
   /** When the hold was opened. Defaults to the wall clock, not the allowance clock. */
@@ -209,7 +210,9 @@ export function createLedger() {
       ? quoteCopy()
       : input.job === 'image'
         ? quoteImage(input.image || { plan: input.plan, textInImage: false, speed: 'turbo', width: 1024, height: 1024, quantity: 1 })
-        : quoteVideo(input.video || { plan: input.plan, tier: 'good', resolution: '480p', duration: 5, imageCount: 0, videoCount: 0, referenceVideoCount: 0 });
+        : input.job === 'character_image'
+          ? quoteCharacterImage({ plan: input.plan, tier: input.character?.tier ?? 'good' })
+          : quoteVideo(input.video || { plan: input.plan, tier: 'good', resolution: '480p', duration: 5, imageCount: 0, videoCount: 0, referenceVideoCount: 0 });
     if ('message' in quote) return { ok: false, code: quote.code, message: quote.message };
 
     const holder = account(input.userId, input.plan, now);
@@ -320,7 +323,7 @@ export function createLedger() {
     const age = now.getTime() - row.createdAt.getTime();
     const minute = 60 * 1000;
     if (!row.providerJobId && age >= 5 * minute) return true;
-    if (row.job === 'image' && age >= 10 * minute) return true;
+    if ((row.job === 'image' || row.job === 'character_image') && age >= 10 * minute) return true;
     if (row.job === 'video' && age >= 30 * minute) return true;
     return false;
   }
@@ -347,7 +350,7 @@ export function createLedger() {
     const limit = historyLimit(options.limit);
     return rows
       .filter((row) => row.userId === userId)
-      .filter((row) => row.job === 'image' || row.job === 'video')
+      .filter((row) => row.job === 'image' || row.job === 'video' || row.job === 'character_image')
       .filter((row) => row.hiddenAt === null)
       .filter((row) => options.kind == null || row.job === options.kind)
       .filter((row) => !options.before || row.createdAt < options.before)

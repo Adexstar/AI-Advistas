@@ -45,6 +45,9 @@ verify_jwt = true
 [functions.generate-ad-image]
 verify_jwt = true
 
+[functions.generate-character]
+verify_jwt = true
+
 [functions.generate-ad-video]
 verify_jwt = true
 

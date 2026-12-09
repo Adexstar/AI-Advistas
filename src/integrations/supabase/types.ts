@@ -956,6 +956,50 @@ export type Database = {
         }
         Relationships: []
       }
+      characters: {
+        Row: {
+          brand_label: string | null
+          consent: Json
+          created_at: string
+          hidden_at: string | null
+          id: string
+          identity_notes: string | null
+          kind: string
+          name: string
+          portrait_path: string
+          reference_paths: string[]
+          user_id: string
+          voice_id: string | null
+        }
+        Insert: {
+          brand_label?: string | null
+          consent?: Json
+          created_at?: string
+          hidden_at?: string | null
+          id?: string
+          identity_notes?: string | null
+          kind: string
+          name: string
+          portrait_path: string
+          reference_paths?: string[]
+          user_id: string
+          voice_id?: string | null
+        }
+        Update: {
+          brand_label?: string | null
+          consent?: Json
+          created_at?: string
+          hidden_at?: string | null
+          id?: string
+          identity_notes?: string | null
+          kind?: string
+          portrait_path?: string
+          reference_paths?: string[]
+          user_id?: string
+          voice_id?: string | null
+        }
+        Relationships: []
+      }
       creative_metrics: {
         Row: {
           campaign_id: string
