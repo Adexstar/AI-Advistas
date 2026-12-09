@@ -22,6 +22,9 @@ import { StorageFullNotice } from '@/components/billing/StorageFullNotice';
 import { creditsReturnedOf, isStorageFullPayload } from '@/services/billing/storageQuota';
 import { MESSAGES, planSlug, quoteCharacterImage, type Resolution, type Tier } from '@/services/billing/lockedPlan';
 import { useCharacters } from '@/hooks/useCharacters';
+import { useMediaAssets, type MediaAsset } from '@/hooks/useMediaLibrary';
+import { AdStudioLibraryDrawer } from '@/components/ad-studio/AdStudioLibraryDrawer';
+import { planLibraryUse, studioLibraryCount } from '@/components/ad-studio/libraryAssets';
 import { CharacterControls } from '@/components/characters/CharacterControls';
 import { CharacterVideoSteps } from '@/components/characters/CharacterVideoSteps';
 import { useCharacterFrames } from '@/hooks/useCharacterFrames';
@@ -201,6 +204,9 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
   const [approvedFrame, setApprovedFrame] = useState<{ url: string; label: string } | null>(null);
   const [previewUrl, setPreviewUrl] = useState('');
   const [previewBusy, setPreviewBusy] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const libraryQuery = useMediaAssets();
+  const libraryCount = libraryQuery.isLoading || libraryQuery.isError ? 0 : studioLibraryCount(libraryQuery.data);
 
   const style = styleById(styleId, styles);
   const photos = files.filter((file) => file.kind === 'image');
@@ -525,6 +531,40 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
     }
   };
 
+  const useLibraryAsset = (asset: MediaAsset) => {
+    const plan = planLibraryUse({
+      asset,
+      mode,
+      characterSelected: !!selectedCharacter,
+      hasApprovedFrame: !!approvedFrame?.url,
+      photoCount: photos.length,
+      attachedUrls: files.map((file) => file.url),
+    });
+    if (!plan.ok) {
+      toast({ title: plan.title, description: plan.description, variant: 'destructive' });
+      return false;
+    }
+    const effect = plan.effect;
+    if (effect.kind === 'product') {
+      setProductPath(effect.path);
+      setProductName(effect.name);
+    } else if (effect.kind === 'start-frame') {
+      setApprovedFrame({ url: effect.url, label: effect.name });
+      if (effect.addFile) {
+        const file = { id: crypto.randomUUID(), kind: 'image' as const, name: effect.name, url: effect.url };
+        setFiles((current) => [...current, file]);
+      }
+    } else if (effect.kind === 'add-image') {
+      const file = { id: crypto.randomUUID(), kind: 'image' as const, name: effect.name, url: effect.url };
+      setFiles((current) => [...current, file]);
+    } else if (effect.kind === 'set-video') {
+      const file = { id: crypto.randomUUID(), kind: 'video' as const, name: effect.name, url: effect.url };
+      setFiles((current) => [...current.filter((item) => item.kind !== 'video'), file]);
+    }
+    toast({ title: plan.title, description: plan.description });
+    return true;
+  };
+
   const uploadOnly = uploading && !hold.videoUrl && hold.photos.imageCount === 0;
   const denied = quoteError(quote);
   const note = uploadOnly ? '' : denied || (falReady === false ? MESSAGES.notConfigured : '');
@@ -533,15 +573,29 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
   return (
     <div data-testid="create-media-page" className="create-media-surface ad-studio-glow relative flex min-h-full w-full flex-1 flex-col text-white">
       <div className="w-full border-b border-white/10 px-4 py-3.5 sm:px-8">
-        <div className="relative mx-auto flex w-full max-w-[760px] items-center justify-center">
-          <h1 className="px-10 text-center text-[18px] font-semibold tracking-tight text-white sm:text-[22px]">
+        <div className="mx-auto grid w-full max-w-[760px] grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setLibraryOpen(true)}
+            aria-label={libraryCount > 0 ? `Library, ${libraryCount} ${libraryCount === 1 ? 'item' : 'items'}` : 'Library'}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium text-white/80 transition hover:bg-white/10 hover:text-white"
+          >
+            <Images className="h-4 w-4 shrink-0 text-[#c4b5fd]" aria-hidden />
+            <span>Library</span>
+            {libraryCount > 0 && (
+              <span className="grid h-5 min-w-5 place-items-center rounded-full bg-[#7d5cff] px-1 text-[11px] font-semibold leading-none text-white">
+                {libraryCount > 99 ? '99+' : libraryCount}
+              </span>
+            )}
+          </button>
+          <h1 className="text-balance text-center text-[15px] font-semibold leading-tight tracking-tight text-white sm:text-[22px]">
             Create an <span className="ad-studio-gradient-text">image or video</span>
           </h1>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="absolute right-0 grid h-8 w-8 place-items-center rounded-lg text-white/75 transition hover:bg-white/10 hover:text-white"
+            className="grid h-8 w-8 place-items-center rounded-lg text-white/75 transition hover:bg-white/10 hover:text-white"
           >
             <X className="h-5 w-5" />
           </button>
@@ -896,6 +950,16 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
               </div>
             </div>
 
+            {mode === 'image' && (photos.length > 0 || clip) && (
+              <div className="mt-4">
+                <p className="text-[13px] font-semibold text-white/90">Attached</p>
+                <ul className="mt-2.5 flex flex-wrap gap-3" aria-label="Attached media">
+                  {photos.map((file) => <Thumb key={file.id} file={file} onRemove={() => setFiles((current) => current.filter((item) => item.id !== file.id))} />)}
+                  {clip && <Thumb file={clip} onRemove={() => setFiles((current) => current.filter((item) => item.id !== clip.id))} />}
+                </ul>
+              </div>
+            )}
+
             {characterVideo && (
               <CharacterVideoSteps
                 frames={savedFrames}
@@ -1032,6 +1096,8 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
           />
         ))}
       </OptionSheet>
+
+      <AdStudioLibraryDrawer open={libraryOpen} onOpenChange={setLibraryOpen} onUse={useLibraryAsset} />
 
       <OptionSheet title="Length" open={sheet === 'length'} onClose={() => setSheet(null)}>
         {lengthsFor(plan, tier, modeForLengths).map((seconds) => (
