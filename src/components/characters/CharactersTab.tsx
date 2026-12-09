@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { Archive, ImageIcon, Plus, UserRound } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { characterPhotoUrl } from '@/lib/characters/routes';
+import { characterPhotoUrl, characterVideoUrl } from '@/lib/characters/routes';
 import type { CharacterKind } from '@/lib/characters/guard';
 import { atCharacterLimit, CHARACTER_LIMITS, storageUpgradeLabel, type PlanSlug } from '@/services/billing/lockedPlan';
 
@@ -81,10 +81,15 @@ export function CharactersTab({
                   <p className="mt-1 text-xs uppercase tracking-wide text-primary">{KIND_LABEL[character.kind]}</p>
                 </div>
               </div>
-              <div className="flex items-center justify-between gap-2 border-t border-border/60 px-3 py-2">
-                <Link to={characterPhotoUrl(character.id)} className="text-sm font-medium text-primary hover:underline">
-                  Create photo with character
-                </Link>
+              <div className="flex items-start justify-between gap-2 border-t border-border/60 px-3 py-2">
+                <div className="flex min-w-0 flex-col gap-1">
+                  <Link to={characterPhotoUrl(character.id)} className="text-sm font-medium text-primary hover:underline">
+                    Create photo with character
+                  </Link>
+                  <Link to={characterVideoUrl(character.id)} className="text-sm font-medium text-primary hover:underline">
+                    Video with character
+                  </Link>
+                </div>
                 <button
                   type="button"
                   aria-label={`Archive ${character.name}`}

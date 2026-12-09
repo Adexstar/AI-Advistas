@@ -4,6 +4,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { json } from "./guard.ts";
 import { chargeablePhotos, MEDIA_STORAGE_BYTES, MESSAGES, storageFullGenerationMessage, storageFullNotice, subscriptionPlan, type PlanSlug } from "./lockedPlan.ts";
+import { characterIdOf, prepareCharacterVideo, type CharacterRow } from "./characterVideo.ts";
+import { ownedMediaPath } from "./characterPreflight.ts";
 import { ChargedError, falImageBody, falPollFailure, falRejectedSubmit, falStatusStep, falVideoBody, providerSnippet, queueUrl, readAsset } from "./falRequest.ts";
 import { quoteOf, type BeginOk, type BeginResult } from "./creditLedger.ts";
 import { StorageFullError, isStorageFullError, persistOutputs } from "./persistOutputs.ts";
@@ -57,6 +59,53 @@ function unique(urls: string[]): string[] {
   return [...new Set(urls)];
 }
 
+function missingCharacterTable(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  if (error.code === "42P01" || error.code === "PGRST205") return true;
+  return /schema cache|does not exist|could not find the table/i.test(error.message ?? "");
+}
+
+/** Owner's active character. Service role bypasses RLS, so user_id and hidden_at are filtered here. */
+async function loadActiveCharacter(userId: string, characterId: string): Promise<CharacterRow | null> {
+  const admin = service();
+  if (!admin) throw new Error(MESSAGES.creditsUnavailable);
+  const { data, error } = await admin
+    .from("characters")
+    .select("id, user_id, kind, name, portrait_path, reference_paths, identity_notes, consent, hidden_at")
+    .eq("id", characterId)
+    .eq("user_id", userId)
+    .is("hidden_at", null)
+    .maybeSingle();
+  if (error) {
+    if (missingCharacterTable(error)) throw new Error("Characters are not available yet.");
+    throw new Error(MESSAGES.creditsUnavailable);
+  }
+  if (!data) return null;
+  const row = data as Record<string, unknown>;
+  const refs = Array.isArray(row.reference_paths) ? row.reference_paths.filter((item): item is string => typeof item === "string") : [];
+  return {
+    id: String(row.id),
+    user_id: typeof row.user_id === "string" ? row.user_id : "",
+    kind: typeof row.kind === "string" ? row.kind : "",
+    name: typeof row.name === "string" ? row.name : "",
+    portrait_path: typeof row.portrait_path === "string" ? row.portrait_path : "",
+    reference_paths: refs,
+    identity_notes: typeof row.identity_notes === "string" ? row.identity_notes : null,
+    consent: row.consent && typeof row.consent === "object" ? row.consent as CharacterRow["consent"] : null,
+    hidden_at: typeof row.hidden_at === "string" ? row.hidden_at : null,
+  };
+}
+
+async function signCharacterPath(userId: string, path: string): Promise<string> {
+  const owned = ownedMediaPath(userId, path);
+  if (!owned) throw new Error("Those photos are not in your library.");
+  const admin = service();
+  if (!admin) throw new Error(MESSAGES.storageUnchecked);
+  const { data, error } = await admin.storage.from("media-library").createSignedUrl(owned, 60 * 60);
+  if (error || !data?.signedUrl) throw new Error("Those photos are not in your library.");
+  return data.signedUrl;
+}
+
 export async function handleCharged(req: Request, userId: string, kind: "image" | "video" | "ideogram"): Promise<Response> {
   const body = await req.json().catch(() => ({} as Record<string, unknown>));
   const pollId = typeof body.requestId === "string" && body.requestId
@@ -101,6 +150,41 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
 
   if (!pollId && !prompt) return json({ error: MESSAGES.prompt, creditsCharged: 0 }, 400);
 
+  let providerPrompt = prompt;
+  let providerElements: Array<{ frontalImageUrl: string; referenceImageUrls: string[] }> | undefined;
+  if (kind === "video" && !pollId) {
+    const rawCharacterId = typeof body.characterId === "string"
+      ? body.characterId.trim()
+      : typeof body.character_id === "string"
+        ? body.character_id.trim()
+        : "";
+    if (rawCharacterId) {
+      if (!characterIdOf({ characterId: rawCharacterId })) {
+        return json({ error: "That character was not found.", code: "not_found", creditsCharged: 0 }, 404);
+      }
+      try {
+        const prepared = await prepareCharacterVideo({
+          userId,
+          characterId: rawCharacterId,
+          prompt,
+          load: loadActiveCharacter,
+          sign: (path) => signCharacterPath(userId, path),
+        });
+        if (!prepared.ok) return json(prepared.body, prepared.http);
+        providerPrompt = prepared.prompt;
+        providerElements = prepared.elements;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : MESSAGES.creditsUnavailable;
+        const missing = message === "Characters are not available yet.";
+        return json({
+          error: message,
+          code: missing ? "not_configured" : "credits_unavailable",
+          creditsCharged: 0,
+        }, 503);
+      }
+    }
+  }
+
   const described = (data: BeginResult): BeginResult => {
     if (!data.ok) return data;
     const tier = data.tier !== undefined ? data.tier : request.job === "video" ? request.tier : null;
@@ -134,7 +218,7 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
       if (!key || !gate.endpoint) throw new ChargedError(MESSAGES.notConfigured, "not_configured");
       const quote = quoteOf(gate);
       const input = kind === "video" && !textInImage
-        ? falVideoBody(quote, { prompt, images, videoUrl: sourceVideo, speed: request.speed })
+        ? falVideoBody(quote, { prompt: providerPrompt, images, videoUrl: sourceVideo, speed: request.speed, elements: providerElements })
         : falImageBody(quote, { prompt, images, speed: request.speed === "balanced" ? "balanced" : "turbo" });
       let response: Response;
       try {
@@ -148,7 +232,7 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
         throw new ChargedError(providerSnippet(raw, prompt) || "network", "network");
       }
       if (!response.ok) {
-        const rejected = await falRejectedSubmit(response, prompt);
+        const rejected = await falRejectedSubmit(response, providerPrompt);
         throw new ChargedError(rejected.message, rejected.errorCode);
       }
       const payload = await response.json().catch(() => ({}));

@@ -161,7 +161,7 @@ export function characterPreflight(input: {
       width: numberOf(input.body.width),
       height: numberOf(input.body.height),
     });
-    if (!quoted.ok) return fail(400, quoted.message, quoted.code);
+    if (quoted.ok === false) return fail(400, quoted.message, quoted.code);
     const identity = notes || input.character.identityNotes || '';
     return {
       ok: true,
@@ -198,7 +198,7 @@ export function characterPreflight(input: {
   const consentError = consentProblem({ kind, uploaded: references, consent: consentOf(input.body.consent) });
   if (consentError) return fail(400, consentError, 'not_allowed');
   const quoted = quoteCharacterImage({ plan: input.plan, tier, references: false });
-  if (!quoted.ok) return fail(400, quoted.message, quoted.code);
+  if (quoted.ok === false) return fail(400, quoted.message, quoted.code);
   const characterId = typeof input.characterId === 'string' && UUID_RE.test(input.characterId)
     ? input.characterId
     : typeof input.body.character_id === 'string' && UUID_RE.test(input.body.character_id)

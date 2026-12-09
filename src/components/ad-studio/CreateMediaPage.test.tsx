@@ -234,6 +234,7 @@ describe('Create image or video page', () => {
       duration: 5,
       firstFrame: 'https://cdn.example/bottle.jpg',
     }), expect.anything());
+    expect(invokeGeneration.mock.calls[0][1]).not.toHaveProperty('characterId');
     expect(await screen.findByLabelText('Generated video')).toBeInTheDocument();
   });
 
@@ -418,5 +419,56 @@ describe('character picker', () => {
       scopeKey: 'create-character:char-1:key',
     }), expect.anything());
     expect(JSON.stringify(invokeGeneration.mock.calls[0][1])).not.toMatch(/fal-ai|nano-banana|seedream|flux-2|endpoint/);
+  });
+
+  it('previews a still before animating the selected character', async () => {
+    planState.current = 'pro';
+    planState.balance = { spentMonth: 12, monthlyAllowance: 2000, dailyCap: 400, plan: 'pro' };
+    invokeGeneration.mockReset();
+    characterState.list = [{
+      id: 'char-1',
+      name: 'Mira Sol',
+      kind: 'person',
+      brandLabel: 'Northwind',
+      portraitUrl: 'https://cdn.example/mira.png',
+    }];
+    renderPage();
+    fireEvent.click(screen.getByRole('tab', { name: 'Video' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Character' }), { target: { value: 'char-1' } });
+    const steps = screen.getByRole('region', { name: 'Preview before video' });
+    expect(steps).toHaveTextContent('Step 1 — First frame');
+    expect(steps).toHaveTextContent('Step 2 — Animate');
+    expect(screen.getByText('Preview still uses 4 credits.')).toBeInTheDocument();
+    expect(screen.getByText('Realistic people in these photos are AI-generated.')).toBeInTheDocument();
+    expect(steps.textContent).not.toMatch(/kling|fal-ai|minimax|veo|endpoint/i);
+    expect(screen.getByRole('button', { name: 'Generate preview · 4 credits' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Generate · 20 credits' })).toBeDisabled();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Describe the video' }), { target: { value: 'Holding the bottle at a window' } });
+    expect(screen.getByRole('button', { name: 'Generate preview · 4 credits' })).toBeEnabled();
+
+    invokeGeneration.mockResolvedValueOnce({ data: { previews: { still: 'https://cdn.example/still.png' } }, error: null, pending: false });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate preview · 4 credits' }));
+    expect(invokeGeneration).toHaveBeenCalledWith('generate-character', expect.objectContaining({
+      action: 'generate_still',
+      character_id: 'char-1',
+      tier: 'good',
+    }), expect.anything());
+    expect(await screen.findByRole('img', { name: 'First frame preview' })).toHaveAttribute('src', 'https://cdn.example/still.png');
+    fireEvent.click(screen.getByRole('button', { name: 'Use this frame' }));
+    expect(screen.getByRole('button', { name: 'Generate · 20 credits' })).toBeEnabled();
+
+    invokeGeneration.mockResolvedValueOnce({ data: { videoUrl: 'https://cdn.example/out.mp4' }, error: null, pending: false });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate · 20 credits' }));
+    const videoCall = invokeGeneration.mock.calls.at(-1);
+    expect(videoCall?.[0]).toBe('generate-ad-video');
+    expect(videoCall?.[1]).toMatchObject({
+      characterId: 'char-1',
+      firstFrame: 'https://cdn.example/still.png',
+      tier: 'good',
+      duration: 5,
+    });
+    expect(videoCall?.[1]).not.toHaveProperty('references');
+    expect(JSON.stringify(videoCall?.[1])).not.toMatch(/kling|fal-ai|minimax|veo|endpoint/i);
+    expect(await screen.findByLabelText('Generated video')).toBeInTheDocument();
   });
 });

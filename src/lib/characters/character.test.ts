@@ -71,7 +71,7 @@ describe('character guardrails', () => {
       body: { action: 'create_sheet', idempotencyKey: 'key', kind: 'person', name: 'Mira', prompt: 'taylor swift at a cafe', tier: 'best' },
     });
     expect(named.ok).toBe(false);
-    if (!named.ok) expect(named.body.error).toBe(PUBLIC_FIGURE_MESSAGE);
+    if (named.ok === false) expect(named.body.error).toBe(PUBLIC_FIGURE_MESSAGE);
     const missing = characterPreflight({
       userId: 'user-1',
       plan: 'free',
@@ -79,7 +79,7 @@ describe('character guardrails', () => {
       body: { action: 'create_sheet', idempotencyKey: 'key', kind: 'person', name: 'Mira', prompt: '', tier: 'good', image_paths: ['user-1/photo.png'] },
     });
     expect(missing.ok).toBe(false);
-    if (!missing.ok) expect(missing.body.error).toBe(CONSENT_MESSAGE);
+    if (missing.ok === false) expect(missing.body.error).toBe(CONSENT_MESSAGE);
   });
 });
 

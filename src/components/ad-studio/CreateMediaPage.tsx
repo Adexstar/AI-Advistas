@@ -23,7 +23,10 @@ import { creditsReturnedOf, isStorageFullPayload } from '@/services/billing/stor
 import { MESSAGES, planSlug, quoteCharacterImage, type Resolution, type Tier } from '@/services/billing/lockedPlan';
 import { useCharacters } from '@/hooks/useCharacters';
 import { CharacterControls } from '@/components/characters/CharacterControls';
+import { CharacterVideoSteps } from '@/components/characters/CharacterVideoSteps';
+import { useCharacterFrames } from '@/hooks/useCharacterFrames';
 import { characterPreviewUrls, characterStillRequest } from '@/lib/characters/request';
+import { actionCreditsLabel, characterClipHold, previewCreditsLabel, withCharacterId } from '@/lib/characters/videoFlow';
 import type { UgcLook } from '@/lib/characters/looks';
 import {
   IMAGE_COUNT, IMAGE_RATIOS, IMAGE_SCOPE, IMAGE_SIZE_DETAIL, RESOLUTION_DETAIL, VIDEO_RATIOS, VIDEO_SCOPE, VIDEO_SIZE_DETAIL,
@@ -36,6 +39,7 @@ interface Props {
   userId: string;
   onClose: () => void;
   initialCharacterId?: string | null;
+  initialMode?: MediaMode;
 }
 
 interface LocalFile {
@@ -156,14 +160,14 @@ export function creditMeter(balance: {
   };
 }
 
-export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialCharacterId }) => {
+export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialCharacterId, initialMode = 'image' }) => {
   const { currentPlan, creditBalance, refresh } = usePlan();
   const plan = planSlug(currentPlan, true);
   const providers = useProviders();
   const saved = useQuery({ queryKey: stylesKey(userId), enabled: !!userId, queryFn: () => StyleStore.list(userId) });
   const styles = [...ADVISTA_STYLES, ...(saved.data ?? [])];
 
-  const [mode, setMode] = useState<MediaMode>('image');
+  const [mode, setMode] = useState<MediaMode>(initialMode === 'video' ? 'video' : 'image');
   const [imagePrompt, setImagePrompt] = useState('');
   const [videoPrompt, setVideoPrompt] = useState('');
   const [styleId, setStyleId] = useState<string | null>(null);
@@ -194,26 +198,34 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
   const [productName, setProductName] = useState('');
   const [productBusy, setProductBusy] = useState(false);
   const [characterBestNote, setCharacterBestNote] = useState(false);
+  const [approvedFrame, setApprovedFrame] = useState<{ url: string; label: string } | null>(null);
+  const [previewUrl, setPreviewUrl] = useState('');
+  const [previewBusy, setPreviewBusy] = useState(false);
 
   const style = styleById(styleId, styles);
   const photos = files.filter((file) => file.kind === 'image');
   const clip = files.find((file) => file.kind === 'video') ?? null;
   const uploading = files.some((file) => file.uploading);
-  const hold = mediaHold(photos.map((file) => file.url), clip?.url);
+  const selectedCharacter = (savedCharacters.data ?? []).find((item) => item.id === characterId) ?? null;
+  const characterVideo = mode === 'video' && !!selectedCharacter;
+  const savedFrames = useCharacterFrames(characterVideo ? selectedCharacter : null);
+  const hold = characterVideo
+    ? characterClipHold(approvedFrame?.url ?? null, photos.map((file) => file.url))
+    : mediaHold(photos.map((file) => file.url), clip?.url);
   const modeForLengths = choiceMode(hold);
   const imageQuote = quoteCreateImage(plan, imageRatio, count);
   const videoQuote = quoteCreateVideo(plan, tier, resolution, duration, hold);
-  const selectedCharacter = (savedCharacters.data ?? []).find((item) => item.id === characterId) ?? null;
-  const characterSize = pixelsFor(imageRatio);
-  const characterQuote = mode === 'image' && selectedCharacter
+  const stillSize = pixelsFor(mode === 'video' ? videoRatio : imageRatio);
+  const stillQuote = selectedCharacter
     ? quoteCharacterImage({
       plan,
       tier: fallbackTier(plan, characterTier),
       references: true,
-      width: characterSize.width,
-      height: characterSize.height,
+      width: stillSize.width,
+      height: stillSize.height,
     })
     : null;
+  const characterQuote = mode === 'image' ? stillQuote : null;
   const quote = mode === 'image' ? (characterQuote ?? imageQuote) : videoQuote;
   const falReady = providers.data?.known ? providers.data.raw.fal === true : null;
   const prompt = mode === 'image' ? imagePrompt : videoPrompt;
@@ -223,7 +235,8 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
   const shortfall = overBudget && meter
     ? creditShortfallText({ remainingMonth: meter.remainingMonth, remainingDay: meter.remainingDay, dailyCap: meter.dailyCap })
     : '';
-  const ready = canGenerate({ prompt, uploading: uploading || productBusy, quoteOk: quote.ok, falReady, busy }) && !overBudget;
+  const frameReady = !characterVideo || !!approvedFrame?.url.startsWith('http');
+  const ready = canGenerate({ prompt, uploading: uploading || productBusy || previewBusy, quoteOk: quote.ok, falReady, busy }) && !overBudget && frameReady;
   const showing = result?.mode === mode && !busy ? result : null;
   const showResolution = tier !== 'best';
   const meterText = creditsMeterText({
@@ -231,6 +244,9 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
     allowance: meter?.allowance ?? null,
     uses: quote.ok ? quote.credits : null,
   });
+  const stillCredits = stillQuote?.ok ? stillQuote.credits : null;
+  const stillOver = stillCredits != null && meter !== null && !creditsFit(stillCredits, meter.remainingMonth, meter.remainingDay);
+  const videoButton = characterVideo && !busy ? actionCreditsLabel('Generate', quote.ok ? quote.credits : null) : 'Generate';
 
   useEffect(() => {
     mounted.current = true;
@@ -252,6 +268,11 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
     const next = fallbackTier(plan, tier);
     if (next !== tier) setTier(next);
   }, [plan, tier]);
+
+  useEffect(() => {
+    setApprovedFrame(null);
+    setPreviewUrl('');
+  }, [characterId]);
 
   const running = useRef(false);
 
@@ -325,8 +346,8 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
         characterId: selectedCharacter.id,
         prompt: generationPrompt(imagePrompt, style),
         tier: fallbackTier(plan, characterTier),
-        width: characterSize.width,
-        height: characterSize.height,
+        width: stillSize.width,
+        height: stillSize.height,
         productImagePath: productPath,
         ugcLook: ugcLook || null,
       });
@@ -336,17 +357,81 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
       });
       return;
     }
-    const scope = mode === 'image' ? IMAGE_SCOPE : VIDEO_SCOPE;
+    const scope = mode === 'image' ? IMAGE_SCOPE : characterVideo && selectedCharacter ? `${VIDEO_SCOPE}:${selectedCharacter.id}` : VIDEO_SCOPE;
     const existing = rememberedJob(scope);
     if (existing) {
       void run(mode, { requestId: existing });
       return;
     }
+    const clipHold = characterVideo && selectedCharacter
+      ? characterClipHold(approvedFrame?.url ?? null, photos.map((file) => file.url))
+      : hold;
     const fresh = mode === 'image'
       ? imageRequest({ prompt: imagePrompt, style, ratio: imageRatio, quantity: count })
-      : videoRequest({ prompt: videoPrompt, style: null, ratio: videoRatio, tier, resolution, duration, hold });
+      : withCharacterId(videoRequest({ prompt: videoPrompt, style: null, ratio: videoRatio, tier, resolution, duration, hold: clipHold }), selectedCharacter?.id);
     const attempt = generationAttempt(scope);
     void run(mode, { ...fresh, idempotencyKey: attempt.idempotencyKey, scopeKey: attempt.scopeKey });
+  };
+
+  const generatePreview = async () => {
+    if (!selectedCharacter || previewBusy || busy || !videoPrompt.trim()) return;
+    if (!stillQuote?.ok) {
+      setError(stillQuote && 'message' in stillQuote ? stillQuote.message : 'That preview is not available.');
+      return;
+    }
+    const scopeKey = `create-video-preview:${selectedCharacter.id}`;
+    const attempt = generationAttempt(scopeKey);
+    setPreviewBusy(true);
+    setError('');
+    setStorageBlock(null);
+    setPhase('Creating preview…');
+    try {
+      const outcome = await invokeGeneration('generate-character', {
+        ...characterStillRequest({
+          characterId: selectedCharacter.id,
+          prompt: generationPrompt(videoPrompt, null),
+          tier: fallbackTier(plan, characterTier),
+          width: stillSize.width,
+          height: stillSize.height,
+          productImagePath: productPath,
+          ugcLook: ugcLook || null,
+        }),
+        idempotencyKey: attempt.idempotencyKey,
+        scopeKey: attempt.scopeKey,
+      }, keepWatching(scopeKey, () => mounted.current, () => {
+        if (mounted.current) setPhase('Still rendering…');
+      }));
+      if (!mounted.current) return;
+      if (outcome.pending) {
+        setPhase('Still rendering…');
+        return;
+      }
+      generationDone(scopeKey);
+      setPhase('');
+      refresh();
+      if (outcome.error) {
+        if (isStorageFullPayload(outcome.data) || isStorageFullMessage(outcome.error)) {
+          setStorageBlock(creditsReturnedOf(outcome.data));
+          return;
+        }
+        if (shouldRefreshCredits(outcome.data, outcome.error)) refresh();
+        setError(outcome.error);
+        return;
+      }
+      const urls = characterPreviewUrls(outcome.data);
+      if (!urls[0]) {
+        setError('No image was returned.');
+        return;
+      }
+      setPreviewUrl(urls[0]);
+    } catch (failure) {
+      if (!mounted.current) return;
+      generationDone(scopeKey);
+      setPhase('');
+      setError(messageOf(failure, 'Generation failed'));
+    } finally {
+      if (mounted.current) setPreviewBusy(false);
+    }
   };
 
   const addProduct = async (file: File | null) => {
@@ -565,6 +650,34 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
               </div>
             )}
 
+            {mode === 'video' && (
+              <div className="mt-4">
+                <CharacterControls
+                  characters={(savedCharacters.data ?? []).map((item) => ({
+                    id: item.id,
+                    name: item.name,
+                    kind: item.kind,
+                    brandLabel: item.brandLabel,
+                  }))}
+                  characterId={selectedCharacter ? characterId : ''}
+                  onCharacterId={setCharacterId}
+                  plan={plan}
+                  tier={fallbackTier(plan, characterTier)}
+                  onTier={setCharacterTier}
+                  look={ugcLook}
+                  onLook={setUgcLook}
+                  productName={productName}
+                  onProductFile={(file) => void addProduct(file)}
+                  onClearProduct={() => { setProductPath(''); setProductName(''); }}
+                  credits={null}
+                  creditsText={selectedCharacter ? previewCreditsLabel(stillCredits) : null}
+                  tierLabel={selectedCharacter ? 'Preview quality' : undefined}
+                  showBestNote={characterBestNote}
+                  onBestNote={setCharacterBestNote}
+                />
+              </div>
+            )}
+
             {mode === 'image' && (
               <CharacterControls
                 characters={(savedCharacters.data ?? []).map((item) => ({
@@ -633,7 +746,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
                             className="absolute bottom-full left-0 z-20 mb-2 w-[200px] overflow-hidden rounded-2xl border border-white/10 bg-[#181822] p-1.5 shadow-[0_16px_44px_rgba(0,0,0,0.6)]"
                           >
                             <MenuRow label="Add a photo" disabled={photos.length >= 4} onClick={() => photoRef.current?.click()} />
-                            <MenuRow label="Add a video" onClick={() => videoRef.current?.click()} />
+                            {!characterVideo && <MenuRow label="Add a video" onClick={() => videoRef.current?.click()} />}
                           </div>
                         </>
                       )}
@@ -783,12 +896,25 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
               </div>
             </div>
 
+            {characterVideo && (
+              <CharacterVideoSteps
+                frames={savedFrames}
+                previewUrl={previewUrl}
+                approvedUrl={approvedFrame?.url ?? ''}
+                stillCredits={stillCredits}
+                previewBusy={previewBusy}
+                previewDisabled={!videoPrompt.trim() || busy || previewBusy || !stillQuote?.ok || stillOver}
+                onUseFrame={(frame) => setApprovedFrame({ url: frame.url, label: frame.label })}
+                onGeneratePreview={() => void generatePreview()}
+              />
+            )}
+
             {mode === 'video' && (
               <section className="mt-5" aria-label="References">
                 <h2 className="text-[13px] font-semibold text-white/90">References</h2>
                 {photos.length === 0 && !clip ? (
                   <div className="mt-2.5 flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 bg-white/[0.03] px-4 py-5 text-center">
-                    <p className="text-[13px] text-white/55">Drop reference photos or a video here or</p>
+                    <p className="text-[13px] text-white/55">{characterVideo ? 'The approved frame starts the video. Add photos only for extra references.' : 'Drop reference photos or a video here or'}</p>
                     <button
                       type="button"
                       aria-label="Add another reference"
@@ -825,14 +951,14 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
               <div className="border-t border-white/10 pt-5">
                 <button
                   type="button"
-                  aria-label="Generate"
+                  aria-label={videoButton}
                   aria-busy={busy}
                   disabled={!ready}
                   onClick={generate}
                   className="ad-studio-primary flex h-12 w-full items-center justify-center gap-2 rounded-xl text-[15px] font-semibold transition hover:brightness-105"
                 >
                   {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" aria-hidden />}
-                  Generate
+                  {videoButton}
                 </button>
 
                 {meter && (
