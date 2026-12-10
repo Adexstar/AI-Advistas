@@ -3,14 +3,17 @@
 // become one page per image. Video formats become stills and text layers on
 // the timeline, the same output as Studio Video.
 
-import { Canvas, FabricImage, Gradient, Rect, Textbox } from 'fabric';
+import { Canvas, FabricImage, Gradient, Rect, Shadow, Textbox } from 'fabric';
 import { scaleImageToCover } from '@/components/visual-editor/canvasImagePlacement';
-import { ensureObjectClip, placeDirectorSequence, writeClip } from '@/components/visual-editor/placeMedia';
+import { ensureObjectClip, writeClip } from '@/components/visual-editor/placeMedia';
+import { paintTimelineFrame } from '@/components/visual-editor/playback';
+import { contrastScrimGradient } from '@/services/templates/contrastScrim';
 import { formatById, sizeFor } from './formats';
+import { edgeScrims, overlayLayout, sceneLinePlacement, sceneWindows, type OverlayLine } from './layout';
 import { sceneStarts, totalSeconds, type Scene, type StudioPlan } from './plan';
 
 /** Same list the editor serialises with, so a saved design reopens unchanged. */
-export const SERIALIZED_PROPS = ['id', 'name', 'mediaFit', 'variableKey', 'brandReplaceable', 'aiReplaceable', 'brandCompliant', 'perPixelTargetFind', 'advistaClip', 'advistaKind', 'advistaFrame', 'advistaId', 'advistaName'];
+export const SERIALIZED_PROPS = ['id', 'name', 'mediaFit', 'variableKey', 'brandReplaceable', 'aiReplaceable', 'brandCompliant', 'perPixelTargetFind', 'advistaClip', 'advistaBaseOpacity', 'advistaKind', 'advistaFrame', 'advistaId', 'advistaName'];
 
 export interface BrandContext {
   name: string;
@@ -37,7 +40,7 @@ export interface Composed {
 type Obj = Record<string, any>;
 
 const DARK = '#0f0f14';
-const SOFT = '#c9c9d4';
+const PILL = 'rgba(12,12,16,0.88)';
 
 const isHex = (value: unknown): value is string => typeof value === 'string' && /^#[0-9a-f]{3,8}$/i.test(value.trim());
 const accentOf = (brand: BrandContext | null) => (brand && isHex(brand.accent) ? brand.accent : brand && isHex(brand.primary) ? brand.primary : '#6E56F5');
@@ -106,20 +109,48 @@ function placeholderFill(width: number, height: number, brand: BrandContext | nu
   });
 }
 
-/** Image covering a region, clipped to it so nothing spills. Falls back to a brand-colour block. */
-async function addRegion(canvas: Canvas, url: string | undefined, region: { left: number; top: number; width: number; height: number }, brand: BrandContext | null, withImages: boolean) {
+function topWash() {
+  return new Gradient({
+    type: 'linear',
+    gradientUnits: 'percentage',
+    coords: { x1: 0, y1: 0, x2: 0, y2: 1 },
+    colorStops: [
+      { offset: 0, color: 'rgba(0,0,0,0.62)' },
+      { offset: 0.55, color: 'rgba(0,0,0,0.2)' },
+      { offset: 1, color: 'rgba(0,0,0,0)' },
+    ],
+  });
+}
+
+/** Product photo covering the whole artboard. A missing file becomes a brand-colour block. */
+async function addFullBleed(canvas: Canvas, url: string | undefined, frame: { width: number; height: number }, brand: BrandContext | null, withImages: boolean) {
+  const region = { left: 0, top: 0, width: frame.width, height: frame.height };
   const image = withImages && url ? await loadImage(url) : null;
   if (!image) {
-    const block = new Rect({ ...region, fill: placeholderFill(region.width, region.height, brand), selectable: true });
+    const block = new Rect({ ...region, fill: placeholderFill(frame.width, frame.height, brand), selectable: true });
     canvas.add(name(block as Obj, 'Image area') as Rect);
-    return;
+    return null;
   }
   scaleImageToCover(image as Obj as never, region);
-  image.set({
-    mediaFit: 'cover',
-    clipPath: new Rect({ ...region, absolutePositioned: true }),
-  } as Obj);
+  image.set({ mediaFit: 'cover', objectCaching: false } as Obj);
   canvas.add(name(image as Obj, 'Product image') as FabricImage);
+  return image;
+}
+
+function addEdgeScrims(canvas: Canvas, frame: { width: number; height: number }) {
+  for (const scrim of edgeScrims(frame)) {
+    const rect = new Rect({
+      left: 0,
+      top: scrim.top,
+      width: frame.width,
+      height: scrim.height,
+      fill: scrim.edge === 'top' ? topWash() : contrastScrimGradient(),
+      selectable: false,
+      evented: false,
+      objectCaching: false,
+    });
+    canvas.add(name(rect as Obj, scrim.name) as Rect);
+  }
 }
 
 async function addLogo(canvas: Canvas, brand: BrandContext | null, size: number, left: number, top: number, withImages: boolean) {
@@ -127,8 +158,61 @@ async function addLogo(canvas: Canvas, brand: BrandContext | null, size: number,
   const logo = await loadImage(brand.logoUrl);
   if (!logo) return;
   const scale = Math.min(size / Math.max(1, Number(logo.width) || 1), size / Math.max(1, Number(logo.height) || 1));
-  logo.set({ left, top, scaleX: scale, scaleY: scale });
+  logo.set({ left, top, scaleX: scale, scaleY: scale, objectCaching: false });
   canvas.add(name(logo as Obj, 'Logo') as FabricImage);
+}
+
+function addOverlayLine(canvas: Canvas, item: OverlayLine, font: string, clip?: { start: number; duration: number }) {
+  if (item.pill) {
+    const button = new Rect({
+      left: item.pill.left,
+      top: item.pill.top,
+      width: item.pill.width,
+      height: item.pill.height,
+      rx: item.pill.height / 2,
+      ry: item.pill.height / 2,
+      fill: PILL,
+      objectCaching: false,
+    });
+    if (clip) stampClip(button as Obj, 'shape', clip);
+    canvas.add(name(button as Obj, 'Button') as Rect);
+  }
+  const text = new Textbox(item.text, {
+    left: item.left,
+    top: item.top,
+    width: item.width,
+    fontFamily: font,
+    fontSize: item.fontSize,
+    fontWeight: item.fontWeight,
+    fill: item.fill,
+    textAlign: item.textAlign,
+    lineHeight: 1.08,
+    objectCaching: false,
+    shadow: new Shadow({ color: 'rgba(0,0,0,0.55)', blur: 16, offsetX: 0, offsetY: 2 }),
+  });
+  const label = item.backing === 'pill' ? 'Button text' : item.role === 'support' ? 'Supporting line' : item.role === 'label' ? 'Label' : 'Headline';
+  if (clip) stampClip(text as Obj, 'text', clip);
+  else (text as Obj).advistaKind = 'text';
+  const named = name(text as Obj, label);
+  named.advistaName = item.text;
+  canvas.add(named as Textbox);
+}
+
+function stampClip(object: Obj, kind: 'image' | 'text' | 'shape', clip: { start: number; duration: number }) {
+  const base = ensureObjectClip(object);
+  writeClip(object, {
+    ...base,
+    kind,
+    trackId: kind === 'text' || kind === 'shape' ? 'text' : 'media-1',
+    start: clip.start,
+    duration: clip.duration,
+    sourceDuration: 600,
+    animateIn: 'none',
+    animateOut: 'none',
+  });
+  object.advistaKind = kind;
+  object.advistaBaseOpacity = 1;
+  object.objectCaching = false;
 }
 
 interface PageCopy {
@@ -141,59 +225,13 @@ interface PageCopy {
 
 async function buildPage(width: number, height: number, copy: PageCopy, brand: BrandContext | null, withImages: boolean) {
   const canvas = new Canvas(document.createElement('canvas'), { width, height, backgroundColor: DARK, renderOnAddRemove: false });
-  const landscape = width / height > 1.3;
-  const pad = Math.round(Math.min(width, height) * 0.07);
-  const region = landscape
-    ? { left: 0, top: 0, width: Math.round(width * 0.5), height }
-    : { left: 0, top: 0, width, height: Math.round(height * (height / width >= 1.2 ? 0.56 : 0.48)) };
-  const textLeft = landscape ? region.width + pad : pad;
-  const textWidth = landscape ? width - textLeft - pad : width - pad * 2;
-  let cursor = landscape ? pad * 1.6 : region.height + pad;
   const font = fontOf(brand);
-  const base = Math.round(Math.min(width, height) * (landscape ? 0.07 : 0.066));
-
-  await addRegion(canvas, copy.imageUrl, region, brand, withImages);
-  await addLogo(canvas, brand, Math.round(Math.min(width, height) * 0.12), pad, pad, withImages);
-
-  if (copy.label) {
-    const label = new Textbox(copy.label.toUpperCase(), {
-      left: textLeft, top: cursor, width: textWidth, fontFamily: font, fontSize: Math.round(base * 0.38),
-      fontWeight: '700', fill: accentOf(brand), charSpacing: 120,
-    });
-    canvas.add(name(label as Obj, 'Label') as Textbox);
-    cursor += (label.height || 0) + Math.round(base * 0.25);
-  }
-
-  const headline = new Textbox(copy.headline, {
-    left: textLeft, top: cursor, width: textWidth, fontFamily: font, fontSize: base,
-    fontWeight: '800', fill: '#ffffff', lineHeight: 1.1,
-  });
-  canvas.add(name(headline as Obj, 'Headline') as Textbox);
-  cursor += (headline.height || 0) + Math.round(base * 0.3);
-
-  if (copy.support) {
-    const support = new Textbox(copy.support, {
-      left: textLeft, top: cursor, width: textWidth, fontFamily: font, fontSize: Math.round(base * 0.5),
-      fontWeight: '500', fill: SOFT, lineHeight: 1.25,
-    });
-    canvas.add(name(support as Obj, 'Supporting line') as Textbox);
-    cursor += (support.height || 0) + Math.round(base * 0.5);
-  }
-
-  if (copy.cta) {
-    const size = Math.round(base * 0.5);
-    const buttonHeight = Math.round(size * 2.3);
-    const buttonWidth = Math.min(textWidth, Math.max(Math.round(width * 0.34), Math.round(copy.cta.length * size * 0.62 + pad)));
-    const top = Math.min(cursor, height - pad - buttonHeight);
-    const button = new Rect({ left: textLeft, top, width: buttonWidth, height: buttonHeight, rx: buttonHeight / 2, ry: buttonHeight / 2, fill: accentOf(brand) });
-    const label = new Textbox(copy.cta, {
-      left: textLeft, top: top + (buttonHeight - size * 1.2) / 2, width: buttonWidth, fontFamily: font, fontSize: size,
-      fontWeight: '700', fill: '#ffffff', textAlign: 'center',
-    });
-    canvas.add(name(button as Obj, 'Button') as Rect);
-    canvas.add(name(label as Obj, 'Button text') as Textbox);
-  }
-
+  const frame = { width, height };
+  await addFullBleed(canvas, copy.imageUrl, frame, brand, withImages);
+  addEdgeScrims(canvas, frame);
+  await addLogo(canvas, brand, Math.round(Math.min(width, height) * 0.09), Math.round(width * 0.06), Math.round(height * 0.045), withImages);
+  for (const item of overlayLayout(frame, copy).lines) addOverlayLine(canvas, item, font);
+  canvas.discardActiveObject();
   canvas.renderAll();
   return canvas;
 }
@@ -246,39 +284,38 @@ async function composePhoto(input: ComposeInput, size: { width: number; height: 
 async function composeVideo(input: ComposeInput, size: { width: number; height: number }, withImages: boolean, multiplier: number): Promise<Composed> {
   const { plan, brand } = input;
   const canvas = new Canvas(document.createElement('canvas'), { width: size.width, height: size.height, backgroundColor: DARK, renderOnAddRemove: false });
-  const starts = sceneStarts(plan.scenes);
+  const windows = sceneWindows(plan.scenes);
   const total = totalSeconds(plan.scenes);
+  const frame = { width: size.width, height: size.height };
 
   for (let index = 0; index < plan.scenes.length; index += 1) {
     const scene: Scene = plan.scenes[index];
+    const window = windows[index] ?? { start: sceneStarts(plan.scenes)[index] ?? 0, duration: scene.duration };
     if (!withImages || !scene.imageUrl) continue;
     const image = await loadImage(scene.imageUrl);
     if (!image) continue;
     scaleImageToCover(image as Obj as never, { left: 0, top: 0, width: size.width, height: size.height });
-    image.set({ mediaFit: 'cover' } as Obj);
-    writeClip(image as Obj, { ...ensureObjectClip(image as Obj), kind: 'image', start: starts[index], duration: scene.duration, sourceDuration: 600 });
-    (image as Obj).advistaKind = 'image';
+    image.set({ mediaFit: 'cover', objectCaching: false } as Obj);
+    stampClip(image as Obj, 'image', window);
     name(image as Obj, `${scene.type} image`);
     canvas.add(image);
   }
 
-  await addLogo(canvas, brand, Math.round(Math.min(size.width, size.height) * 0.12), Math.round(size.width * 0.06), Math.round(size.height * 0.05), withImages);
+  addEdgeScrims(canvas, frame);
+  await addLogo(canvas, brand, Math.round(Math.min(size.width, size.height) * 0.09), Math.round(size.width * 0.06), Math.round(size.height * 0.045), withImages);
   const logo = canvas.getObjects().find((object: Obj) => object.name === 'Logo') as Obj | undefined;
-  if (logo) {
-    writeClip(logo, { ...ensureObjectClip(logo), kind: 'image', start: 0, duration: Math.max(1, total), sourceDuration: 600 });
-    logo.advistaKind = 'image';
-  }
+  if (logo) stampClip(logo, 'image', { start: 0, duration: Math.max(1, total) });
 
-  await placeDirectorSequence(canvas, {
-    videos: [],
-    stills: [],
-    titles: plan.scenes.map((scene, index) => ({ text: scene.text, start: starts[index], duration: scene.duration })),
+  const font = fontOf(brand);
+  plan.scenes.forEach((scene, index) => {
+    const placed = sceneLinePlacement(frame, scene);
+    if (!placed) return;
+    const window = windows[index] ?? { start: 0, duration: scene.duration };
+    addOverlayLine(canvas, placed, font, window);
   });
-  // The helper names a face that may not be loaded. Use one that is.
-  for (const object of canvas.getObjects() as Obj[]) {
-    if (object.advistaKind === 'text') object.set({ fontFamily: fontOf(brand) });
-  }
-  // The first title is selected by the helper. Nothing should be selected in a saved file.
+
+  // Open on the first frame. Later scenes stay in the file, hidden until their time.
+  paintTimelineFrame(canvas, 0);
   canvas.discardActiveObject();
   canvas.renderAll();
   const { json } = exportPage(canvas, multiplier);

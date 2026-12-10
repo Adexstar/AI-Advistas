@@ -32,8 +32,10 @@ export const clipEnd = (clip: TimelineClip) => clip.start + clip.duration;
 export const overlaps = (a: TimelineClip, b: TimelineClip) =>
   a.start < clipEnd(b) - 0.001 && clipEnd(a) > b.start + 0.001;
 
+/** Inclusive of the out point, so the frame at the end of a clip stays on screen. */
 export function clipVisible(clip: TimelineClip, time: number) {
-  return time >= clip.start - 0.001 && time < clipEnd(clip) - 0.001;
+  const end = clipEnd(clip);
+  return time >= clip.start - 0.001 && time <= end + 0.001;
 }
 
 export function mediaLocalTime(clip: TimelineClip, time: number) {

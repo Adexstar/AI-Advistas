@@ -67,6 +67,11 @@ const interactionProps = (object: ScrimLike) => {
 
 export const ensureContrastScrim = (object: ScrimLike | null | undefined) => {
   if (!object) return;
+  // A top wash is already dark at the top edge. The bottom fade must not replace it.
+  if (`${object.name ?? ''}`.toLowerCase().includes('top wash')) {
+    object.dirty = true;
+    return;
+  }
   const fill = object.fill;
   if (!isGradientFill(fill) || !canonicalFade(fill)) {
     object.set?.({

@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Ban, Check, ChevronDown, Clock, CloudUpload, Crown, Image as ImageIcon, Images, Loader2, Palette, PenTool, Plus, Sparkles, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { randomUUID } from '@/lib/randomId';
 import { usePlan } from '@/hooks/usePlan';
 import { shouldRefreshCredits } from '@/services/billing/lockedPlan';
 import { toast } from '@/hooks/use-toast';
@@ -609,7 +610,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
       }
       setError('');
       if (kind === 'image') imageSlots += 1;
-      const id = crypto.randomUUID();
+      const id = randomUUID();
       const local = URL.createObjectURL(file);
       setFiles((current) => {
         const withoutVideo = kind === 'video' ? current.filter((item) => item.kind !== 'video') : current;
@@ -676,14 +677,14 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
     } else if (effect.kind === 'start-frame') {
       setApprovedFrame({ url: effect.url, label: effect.name });
       if (effect.addFile) {
-        const file = { id: crypto.randomUUID(), kind: 'image' as const, name: effect.name, url: effect.url };
+        const file = { id: randomUUID(), kind: 'image' as const, name: effect.name, url: effect.url };
         setFiles((current) => [...current, file]);
       }
     } else if (effect.kind === 'add-image') {
-      const file = { id: crypto.randomUUID(), kind: 'image' as const, name: effect.name, url: effect.url };
+      const file = { id: randomUUID(), kind: 'image' as const, name: effect.name, url: effect.url };
       setFiles((current) => [...current, file]);
     } else if (effect.kind === 'set-video') {
-      const file = { id: crypto.randomUUID(), kind: 'video' as const, name: effect.name, url: effect.url };
+      const file = { id: randomUUID(), kind: 'video' as const, name: effect.name, url: effect.url };
       setFiles((current) => [...current.filter((item) => item.kind !== 'video'), file]);
     } else if (effect.kind === 'reference-video') {
       const known = secondsFromLibraryAsset(asset);

@@ -54,7 +54,7 @@ import {
   ARTBOARD_PRESETS, alignObject, deleteObject, duplicateObject, isLocked, moveLayer,
   reorderLayer, setLocked, setVisible,
 } from '@/components/visual-editor/canvasActions';
-import { fitContentToFrame, frameForTemplate, frameFromAspect, measureContentBounds, placeFittedImage, publishArtboard, replaceImageKeepingFrame, scaleImageToCover } from '@/components/visual-editor/canvasImagePlacement';
+import { fitContentToFrame, frameForTemplate, frameFromAspect, measureContentBounds, placeFittedImage, publishArtboard, refitCoverImages, replaceImageKeepingFrame, scaleImageToCover } from '@/components/visual-editor/canvasImagePlacement';
 import { CanvasStageSkeleton } from '@/components/ui/loading';
 import { selectionToolSet, SELECTION_ACTIONS, type ToolSetId } from '@/components/visual-editor/editorTools';
 import { designHasVideo, resolveEditorMode, templateIsVideo } from '@/components/visual-editor/editorMode';
@@ -64,7 +64,8 @@ import { StudioTimeline } from '@/components/visual-editor/StudioTimeline';
 import { AnimatePresets, AudioAddSheet, DurationPanel, ElementMenu, FadePanel, KeySlot, TrimPanel, VolumePanel } from '@/components/visual-editor/EditorSheets';
 import { addTimelineAudio, addTimelinePhoto, addTimelineVideo, detachFrame, ensureObjectClip, isFrameTarget, setPlacementClock, writeClip } from '@/components/visual-editor/placeMedia';
 import { splitClip, projectDuration } from '@/components/visual-editor/videoTimeline';
-import { syncMedia } from '@/components/visual-editor/playback';
+import { bindAssetRepaint, paintTimelineFrame, syncMedia } from '@/components/visual-editor/playback';
+import { randomUUID } from '@/lib/randomId';
 import { recordCanvas } from '@/components/visual-editor/exportTimeline';
 import { speechProviders } from '@/components/visual-editor/speechProvider';
 import { AIStudioDock } from '@/components/visual-editor/studio/AIStudioDock';
@@ -814,7 +815,7 @@ const CanvasSubToolbar: React.FC<{
 /* ---------- Canvas Stage ---------- */
 const CANVAS_WIDTH = 1080;
 const CANVAS_HEIGHT = 1920;
-const SERIALIZED_CANVAS_PROPS = ['id', 'name', 'mediaFit', 'variableKey', 'brandReplaceable', 'aiReplaceable', 'brandCompliant', 'perPixelTargetFind', 'advistaClip', 'advistaKind', 'advistaFrame', 'advistaId', 'advistaName'];
+const SERIALIZED_CANVAS_PROPS = ['id', 'name', 'mediaFit', 'variableKey', 'brandReplaceable', 'aiReplaceable', 'brandCompliant', 'perPixelTargetFind', 'advistaClip', 'advistaBaseOpacity', 'advistaKind', 'advistaFrame', 'advistaId', 'advistaName'];
 
 const MIN_ZOOM = 10;
 const MAX_ZOOM = 400;
@@ -2960,7 +2961,7 @@ const EditorInner: React.FC = () => {
   const duplicateSelected = useCallback(async () => {
     if (!selected || !canvas) return;
     const clone = await duplicateObject(canvas, selected);
-    if (clone?.advistaClip) writeClip(clone, { ...clone.advistaClip, id: crypto.randomUUID() });
+    if (clone?.advistaClip) writeClip(clone, { ...clone.advistaClip, id: randomUUID() });
     if (clone) setSelected(clone);
     forceUpdate(n => n + 1);
   }, [selected, canvas]);
@@ -2977,7 +2978,7 @@ const EditorInner: React.FC = () => {
     if (!canvas || !clipboardRef.current) return;
     const clone: any = await clipboardRef.current.clone();
     clone.set({ left: (clone.left || 0) + 20, top: (clone.top || 0) + 20 });
-    if (clone.advistaClip) writeClip(clone, { ...clone.advistaClip, id: crypto.randomUUID() });
+    if (clone.advistaClip) writeClip(clone, { ...clone.advistaClip, id: randomUUID() });
     canvas.add(clone);
     canvas.setActiveObject(clone);
     canvas.requestRenderAll();
@@ -3217,6 +3218,7 @@ const EditorInner: React.FC = () => {
     let cancelled = false;
     const adId = searchParams.get('adId');
     if (adId && !documentLoaded) {
+      let unbindPaint = () => undefined;
       (async () => {
         try {
           const creative = await CreativeService.get(user.id, adId);
@@ -3253,6 +3255,13 @@ const EditorInner: React.FC = () => {
             setCustomArtboard({ label: `Custom · ${width}×${height}`, width, height });
             setPreset('custom');
             canvas.setDimensions({ width, height });
+            refitCoverImages(canvas);
+            canvas.discardActiveObject();
+            setSelected(null);
+            paintTimelineFrame(canvas, 0);
+            unbindPaint = bindAssetRepaint(canvas, () => {
+              if (!cancelled) paintTimelineFrame(canvas, playheadRef.current || 0);
+            });
             setPages(doc.pages ?? []);
             setPageIdx(creativeContentRef.current.pageIdx ?? 0);
             isRestoringRef.current = false;
@@ -3268,7 +3277,7 @@ const EditorInner: React.FC = () => {
           toast({ title: 'Could not open creative', description: 'Your saved work has not been changed.', variant: 'destructive' });
         }
       })();
-      return () => { cancelled = true; };
+      return () => { cancelled = true; unbindPaint(); };
     }
     if (adId) return;
     const pending = consumePendingEditorTemplate();
@@ -3305,7 +3314,7 @@ const EditorInner: React.FC = () => {
       toast({ title: 'Select a clip', description: 'Split runs at the playhead, so a clip has to be selected first.' });
       return;
     }
-    const parts = splitClip(selected.advistaClip, playheadRef.current, crypto.randomUUID());
+    const parts = splitClip(selected.advistaClip, playheadRef.current, randomUUID());
     if (!parts) {
       toast({ title: 'Move the playhead', description: 'Put the playhead inside the clip, clear of either end, then split.' });
       return;
@@ -3709,6 +3718,8 @@ const EditorInner: React.FC = () => {
     if (target) {
       await canvas.loadFromJSON(target);
       prepareLoadedScrims(canvas);
+      refitCoverImages(canvas);
+      paintTimelineFrame(canvas, playheadRef.current || 0);
     }
     else { canvas.clear(); canvas.backgroundColor = '#ffffff'; }
     canvas.requestRenderAll();

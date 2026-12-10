@@ -4,6 +4,7 @@
 // session on its own if the table is not available yet.
 
 import { supabase } from '@/integrations/supabase/client';
+import { randomUUID } from '@/lib/randomId';
 import type { StudioPlan } from './plan';
 import type { FormatId } from './formats';
 import { DEFAULT_FORMAT } from './formats';
@@ -73,10 +74,7 @@ export interface StudioSession {
   renderJobs?: RenderJob[];
 }
 
-export const newSessionId = () =>
-  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-    ? crypto.randomUUID()
-    : `00000000-0000-4000-8000-${Math.random().toString(16).slice(2, 14).padEnd(12, '0')}`;
+export const newSessionId = () => randomUUID();
 
 export function blankSession(partial: Partial<StudioSession> = {}): StudioSession {
   const now = new Date().toISOString();

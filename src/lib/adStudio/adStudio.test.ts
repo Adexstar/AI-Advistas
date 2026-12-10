@@ -27,6 +27,13 @@ describe('reading the description', () => {
     expect(findOffer('A calm brand film')).toBeNull();
   });
 
+  it('drops a trailing parenthesis instead of cutting the product mid-name', () => {
+    expect(deriveProduct(
+      'Create a clean, high-converting luxury skincare Instagram ad for Solis Vitamin C Serum (cold-pressed Vitamin C + hyaluronic acid and vitamin E)',
+    )).toBe('Solis Vitamin C Serum');
+    expect(deriveProduct('A reel for Solis Vitamin C Serum (cold-pressed).')).toBe('Solis Vitamin C Serum');
+  });
+
   it('falls back to the brand name, then a neutral label', () => {
     expect(deriveProduct('', 'Acme')).toBe('Acme');
     expect(deriveProduct('')).toBe('Your product');

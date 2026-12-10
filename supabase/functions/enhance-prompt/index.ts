@@ -1,5 +1,6 @@
 import { json, requireUser } from "../_shared/guard.ts";
 import { buildDirectorPrompt, ENHANCE_SECRETS } from "../_shared/directorPrompt.ts";
+import { firstTextProvider, inlineReferenceImages } from "../_shared/textProviders.ts";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 
 const SYSTEM = "You write one production prompt for an ad. Follow the brief exactly. Return only the prompt, with the same headings. Do not add a preamble.";
@@ -77,12 +78,15 @@ function textConfigured(): boolean {
 }
 
 async function complete(brief: string, references: string[], system = SYSTEM): Promise<{ text: string; provider: string }> {
-  if (Deno.env.get("GROQ_API_KEY")) return { text: await chat("https://api.groq.com/openai/v1/chat/completions", Deno.env.get("GROQ_API_KEY")!, "openai/gpt-oss-120b", brief, [], system), provider: "groq" };
-  if (Deno.env.get("OPENAI_API_KEY")) return { text: await chat("https://api.openai.com/v1/chat/completions", Deno.env.get("OPENAI_API_KEY")!, "gpt-4o-mini", brief, references, system), provider: "openai" };
-  const gemini = Deno.env.get("GOOGLE_GEMINI_API_KEY") || Deno.env.get("GEMINI_API_KEY");
-  if (gemini) return { text: await geminiChat(gemini, brief, references, system), provider: "gemini" };
-  if (Deno.env.get("ANTHROPIC_API_KEY")) return { text: await claude(Deno.env.get("ANTHROPIC_API_KEY")!, brief, system), provider: "anthropic" };
-  if (Deno.env.get("LOVABLE_API_KEY")) return { text: await chat("https://ai.gateway.lovable.dev/v1/chat/completions", Deno.env.get("LOVABLE_API_KEY")!, "google/gemini-3.6-flash", brief, [], system), provider: "lovable" };
+  const provider = firstTextProvider((name) => Deno.env.get(name) ?? undefined);
+  if (provider === "gemini") {
+    const key = Deno.env.get("GOOGLE_GEMINI_API_KEY") || Deno.env.get("GEMINI_API_KEY");
+    if (key) return { text: await geminiChat(key, brief, references, system), provider };
+  }
+  if (provider === "groq") return { text: await chat("https://api.groq.com/openai/v1/chat/completions", Deno.env.get("GROQ_API_KEY")!, "openai/gpt-oss-120b", brief, [], system), provider: "groq" };
+  if (provider === "openai") return { text: await chat("https://api.openai.com/v1/chat/completions", Deno.env.get("OPENAI_API_KEY")!, "gpt-4o-mini", brief, references, system), provider: "openai" };
+  if (provider === "anthropic") return { text: await claude(Deno.env.get("ANTHROPIC_API_KEY")!, brief, system), provider: "anthropic" };
+  if (provider === "lovable") return { text: await chat("https://ai.gateway.lovable.dev/v1/chat/completions", Deno.env.get("LOVABLE_API_KEY")!, "google/gemini-3.6-flash", brief, [], system), provider: "lovable" };
   throw new Error("not configured");
 }
 
@@ -116,9 +120,7 @@ async function chat(url: string, key: string, model: string, brief: string, imag
 
 async function geminiChat(key: string, brief: string, images: string[], system = SYSTEM): Promise<string> {
   const parts: Array<Record<string, unknown>> = [{ text: `${system}\n\n${brief}` }];
-  for (const url of images) {
-    parts.push({ fileData: { mimeType: "image/jpeg", fileUri: url } });
-  }
+  parts.push(...await inlineReferenceImages(images));
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${key}`,
     {
@@ -130,7 +132,7 @@ async function geminiChat(key: string, brief: string, images: string[], system =
   const data = await res.json().catch(() => ({}));
   const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
   if (!res.ok || typeof text !== "string" || !text.trim()) {
-    throw new Error(data?.error?.message || `Gemini returned nothing (${res.status})`);
+    throw new Error(data?.error?.message || `The text model returned nothing (${res.status})`);
   }
   return text.trim();
 }

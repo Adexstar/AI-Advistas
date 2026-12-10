@@ -129,8 +129,9 @@ export const StudioTimeline: React.FC<Props> = ({
 
   useEffect(() => { onTime(time); timeRef.current = time; }, [time, onTime]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     syncMedia(canvas, time, playing);
+    if (!playing) canvas?.renderAll();
   }, [canvas, time, playing, version]);
 
   useEffect(() => {

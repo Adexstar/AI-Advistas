@@ -2,6 +2,7 @@
 // a length. Start times are always derived, never stored.
 
 import { splitDuration } from '@/components/visual-editor/studio/adVideoPlan';
+import { randomUUID } from '@/lib/randomId';
 import type { AdStyle } from './styles';
 import { ADVISTA_STYLES } from './styles';
 import { formatById, sizeFor, type FormatId, type OutputKind } from './formats';
@@ -38,10 +39,7 @@ export interface StudioPlan {
   edited: boolean;
 }
 
-const newId = () => {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-  return `scene-${Math.random().toString(36).slice(2, 10)}`;
-};
+const newId = () => randomUUID();
 
 const round1 = (value: number) => Math.round(value * 10) / 10;
 
@@ -94,18 +92,25 @@ const FILLER = /^(please\s+)?(make|create|build|write|generate|design|i want|i n
 /** Best guess at what is being sold. The person can always edit it. */
 export function deriveProduct(prompt: string, brandName?: string | null): string {
   const text = prompt.replace(/\s+/g, ' ').trim();
-  const forMatch = text.match(/\b(?:ad|video|reel|post|banner|carousel|campaign)\s+(?:for|about|of)\s+(?:the\s+|a\s+|an\s+|my\s+|our\s+)?([^,.;:\n—-]+?)(?=\s+(?:that|which|with|showing|featuring|and|to|in|on|at)\b|[,.;:\n—-]|$)/i);
+  const forMatch = text.match(/\b(?:ad|video|reel|post|banner|carousel|campaign)\s+(?:for|about|of)\s+(?:the\s+|a\s+|an\s+|my\s+|our\s+)?([^,.;:\n—()-]+?)(?=\s+(?:that|which|with|showing|featuring|and|to|in|on|at)\b|[,.;:\n—()-]|$)/i);
   if (forMatch?.[1]) return clip(forMatch[1], 5);
-  const selling = text.match(/\b(?:selling|promoting|launching|advertising)\s+(?:the\s+|a\s+|an\s+|my\s+|our\s+)?([^,.;:\n—-]+?)(?=\s+(?:that|which|with|showing|featuring|and|to)\b|[,.;:\n—-]|$)/i);
+  const selling = text.match(/\b(?:selling|promoting|launching|advertising)\s+(?:the\s+|a\s+|an\s+|my\s+|our\s+)?([^,.;:\n—()-]+?)(?=\s+(?:that|which|with|showing|featuring|and|to)\b|[,.;:\n—()-]|$)/i);
   if (selling?.[1]) return clip(selling[1], 5);
   if (brandName?.trim()) return brandName.trim();
   const stripped = text.replace(FILLER, '');
   return clip(stripped, 3) || 'Your product';
 }
 
+/** Drop closed groups and a trailing unmatched "(" so a title cannot end mid-bracket. */
+export function stripParentheticals(value: string): string {
+  const withoutClosed = value.replace(/\([^)]*\)/g, ' ').replace(/\[[^\]]*\]/g, ' ');
+  const cut = (withoutClosed.split(/[(\[]/)[0] ?? '').replace(/\s+/g, ' ').trim();
+  return cut.replace(/[\s,;:.!?—–-]+$/g, '').trim();
+}
+
 function clip(value: string, words: number): string {
-  const parts = value.trim().split(/\s+/).filter(Boolean).slice(0, words);
-  const joined = parts.join(' ').replace(/[^\w\s%'&-]+$/g, '');
+  const parts = stripParentheticals(value).split(/\s+/).filter(Boolean).slice(0, words);
+  const joined = parts.join(' ').replace(/[^\w\s%'&+-]+$/g, '');
   return joined ? joined.replace(/^./, (letter) => letter.toUpperCase()) : '';
 }
 

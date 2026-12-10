@@ -123,25 +123,71 @@ export const publishArtboard = (canvas: FabricCanvas, frame: ArtboardFrame) => {
   (canvas as FabricCanvas & { fire: (name: string, payload?: unknown) => void }).fire('advista:artboard', frame);
 };
 
+/** Centered cover crop. The drawn rect always covers `frame`; nothing letterboxes. */
+export function coverScale(sourceWidth: number, sourceHeight: number, frameWidth: number, frameHeight: number) {
+  const sw = Math.max(1, sourceWidth);
+  const sh = Math.max(1, sourceHeight);
+  const fw = Math.max(1, frameWidth);
+  const fh = Math.max(1, frameHeight);
+  const scale = Math.max(fw / sw, fh / sh);
+  const drawnWidth = sw * scale;
+  const drawnHeight = sh * scale;
+  return {
+    scale,
+    drawnWidth,
+    drawnHeight,
+    left: (fw - drawnWidth) / 2,
+    top: (fh - drawnHeight) / 2,
+  };
+}
+
 export const scaleImageToCover = (
   image: EditableImage,
   frame: { left: number; top: number; width: number; height: number; angle?: number },
 ) => {
   const source = imageSize(image);
-  const scale = Math.max(frame.width / source.width, frame.height / source.height);
-  const drawnW = source.width * scale;
-  const drawnH = source.height * scale;
+  const placed = coverScale(source.width, source.height, frame.width, frame.height);
   image.set({
     originX: 'left',
     originY: 'top',
-    left: frame.left + (frame.width - drawnW) / 2,
-    top: frame.top + (frame.height - drawnH) / 2,
-    scaleX: scale,
-    scaleY: scale,
+    left: frame.left + placed.left,
+    top: frame.top + placed.top,
+    scaleX: placed.scale,
+    scaleY: placed.scale,
     angle: frame.angle ?? 0,
+    objectCaching: false,
   });
   image.setCoords();
   return image;
+};
+
+const coversFrame = (image: EditableImage, frame: ArtboardFrame) => {
+  const width = image.getScaledWidth?.() ?? (Number(image.width) || 0) * (Number(image.scaleX) || 1);
+  const height = image.getScaledHeight?.() ?? (Number(image.height) || 0) * (Number(image.scaleY) || 1);
+  const originX = image.originX || 'left';
+  const originY = image.originY || 'top';
+  const left = (Number(image.left) || 0) - (originX === 'center' ? width / 2 : originX === 'right' ? width : 0);
+  const top = (Number(image.top) || 0) - (originY === 'center' ? height / 2 : originY === 'bottom' ? height : 0);
+  return left <= 1 && top <= 1 && left + width >= frame.width - 1 && top + height >= frame.height - 1;
+};
+
+/** Cover-flagged photos that only fill part of the artboard are scaled to a centered crop. */
+export const refitCoverImages = (canvas: FabricCanvas) => {
+  const frame = { width: canvas.getWidth() || 0, height: canvas.getHeight() || 0 };
+  if (frame.width < 2 || frame.height < 2) return;
+  canvas.getObjects().forEach((object) => {
+    const image = object as EditableImage;
+    if (image.type !== 'image' || image.mediaFit !== 'cover') return;
+    const label = `${image.name ?? ''} ${image.advistaName ?? ''}`.toLowerCase();
+    if (label.includes('logo')) return;
+    if (coversFrame(image, frame)) {
+      image.set({ objectCaching: false });
+      return;
+    }
+    scaleImageToCover(image, { left: 0, top: 0, width: frame.width, height: frame.height });
+    image.set({ mediaFit: 'cover' });
+  });
+  canvas.requestRenderAll();
 };
 
 export const addImageCoveringCanvas = async (canvas: FabricCanvas, url: string) => {

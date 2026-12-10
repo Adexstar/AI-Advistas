@@ -1,3 +1,5 @@
+import { randomUUID } from "@/lib/randomId";
+
 export type BrandKitView = {
   id: string;
   user_id: string;
@@ -75,8 +77,7 @@ function text(value: unknown): string | null {
 }
 
 export function newItemId() {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
-  return `brand-${Date.now()}`;
+  return randomUUID();
 }
 
 export function readBrandKit(row: BrandKitRow): BrandKitView {
