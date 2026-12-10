@@ -96,7 +96,8 @@ import { CreateMediaPage, creditResetLabel, creditShortfallText, creditsFit, cre
 import { Toaster } from '@/components/ui/toaster';
 import { uploadAttachment } from '@/lib/adStudio/uploads';
 import { downloadDataUrl } from '@/lib/adStudio/build';
-import { takePendingEditorUpload } from '@/lib/designHome';
+import { editorStartUrl, takePendingEditorUpload } from '@/lib/designHome';
+import * as designHome from '@/lib/designHome';
 import { useLocation } from 'react-router-dom';
 import AdStudio from '@/pages/AdStudio';
 
@@ -107,6 +108,19 @@ function renderPage() {
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
+        <CreateMediaPage userId="user-1" onClose={vi.fn()} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+function renderTrackedPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <LocationProbe />
+        <Toaster />
         <CreateMediaPage userId="user-1" onClose={vi.fn()} />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -130,6 +144,7 @@ describe('Create image or video page', () => {
     readAudioDuration.mockResolvedValue(10);
     vi.mocked(uploadAttachment).mockClear();
     planState.refresh.mockReset();
+    takePendingEditorUpload();
     invokeGeneration.mockResolvedValue({ data: { imageUrl: 'https://cdn.example/out.png', images: ['https://cdn.example/out.png'] }, error: null, pending: false });
   });
 
@@ -653,6 +668,169 @@ describe('character picker', () => {
     }), expect.anything());
     expect(invokeGeneration.mock.calls.at(-1)?.[1]).not.toHaveProperty('script');
     expect(await screen.findByLabelText('Generated video')).toBeInTheDocument();
+  });
+});
+
+describe('Edit as Ad', () => {
+  beforeEach(() => {
+    libraryState.assets = [];
+    libraryState.isLoading = false;
+    libraryState.isError = false;
+    planState.current = 'pro';
+    planState.balance = { spentMonth: 12, monthlyAllowance: 2000, dailyCap: 400, plan: 'pro' };
+    remembered.id = '';
+    characterState.list = [];
+    invokeGeneration.mockReset();
+    generationDone.mockReset();
+    vi.mocked(uploadAttachment).mockClear();
+    takePendingEditorUpload();
+    invokeGeneration.mockResolvedValue({
+      data: { imageUrl: 'https://cdn.example/out.png', images: ['https://cdn.example/out.png'] },
+      error: null,
+      pending: false,
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function generateImage() {
+    fireEvent.change(screen.getByRole('textbox', { name: 'Describe an image' }), { target: { value: 'A glass bottle' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
+    await screen.findByRole('button', { name: 'Edit as Ad' });
+  }
+
+  it('opens a photo result in the editor', async () => {
+    renderTrackedPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Size' }));
+    fireEvent.click(screen.getByRole('button', { name: /^1:1/ }));
+    await generateImage();
+    expect(invokeGeneration).toHaveBeenCalledWith('generate-ad-image', expect.objectContaining({
+      width: 1080,
+      height: 1080,
+    }), expect.anything());
+
+    const edit = screen.getByRole('button', { name: 'Edit as Ad' });
+    const download = screen.getByRole('button', { name: 'Download' });
+    const another = screen.getByRole('button', { name: 'Make another' });
+    expect(edit).toHaveClass('w-full');
+    expect(edit.className).toContain('bg-[#5c45f5]');
+    expect(edit.compareDocumentPosition(download) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(download.compareDocumentPosition(another) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    let finish: (value: Response) => void = () => {};
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      () => new Promise((resolve) => { finish = resolve; }),
+    );
+    const setPending = vi.spyOn(designHome, 'setPendingEditorUpload');
+
+    fireEvent.click(edit);
+    expect(await screen.findByRole('button', { name: 'Opening editor…' })).toBeDisabled();
+
+    finish({
+      ok: true,
+      blob: async () => new Blob(['img'], { type: '' }),
+    } as Response);
+
+    await screen.findByText(/preset=instagramSquare/);
+    expect(screen.getByTestId('studio-location').textContent).toBe(editorStartUrl({
+      preset: 'instagramSquare',
+      mode: 'photo',
+      upload: true,
+    }));
+    expect(fetchMock).toHaveBeenCalledWith('https://cdn.example/out.png');
+    expect(setPending).toHaveBeenCalledTimes(1);
+    const pending = takePendingEditorUpload();
+    expect(setPending.mock.calls[0][0]).toBe(pending);
+    expect(pending?.type).toBe('image/png');
+    expect(pending?.name).toBe('image.png');
+  });
+
+  it('opens a video result in the editor', async () => {
+    invokeGeneration.mockResolvedValue({ data: { videoUrl: 'https://cdn.example/out.mp4' }, error: null, pending: false });
+    renderTrackedPage();
+    fireEvent.click(screen.getByRole('tab', { name: 'Video' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Video size' }));
+    fireEvent.click(screen.getByRole('button', { name: /^1:1/ }));
+    const input = document.querySelector('[data-testid="media-photo"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(['photo'], 'bottle.jpg', { type: 'image/jpeg' })] } });
+    expect(await screen.findByRole('img', { name: 'bottle.jpg' })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Describe the video' }), { target: { value: 'Bottle on a table' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
+    expect(await screen.findByLabelText('Generated video')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit as Ad' })).toBeInTheDocument();
+
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      blob: async () => new Blob(['vid'], { type: '' }),
+    } as Response);
+    const setPending = vi.spyOn(designHome, 'setPendingEditorUpload');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit as Ad' }));
+
+    await screen.findByText(/mode=video/);
+    expect(screen.getByTestId('studio-location').textContent).toBe(editorStartUrl({
+      preset: 'instagramSquare',
+      mode: 'video',
+      upload: true,
+    }));
+    expect(fetchMock).toHaveBeenCalledWith('https://cdn.example/out.mp4');
+    expect(setPending).toHaveBeenCalledTimes(1);
+    const pending = takePendingEditorUpload();
+    expect(pending?.type).toBe('video/mp4');
+    expect(pending?.name).toBe('video.mp4');
+  });
+
+  it('edits the generated image the user selects', async () => {
+    invokeGeneration.mockResolvedValue({
+      data: { images: ['https://cdn.example/one.png', 'https://cdn.example/two.png'] },
+      error: null,
+      pending: false,
+    });
+    renderTrackedPage();
+    await generateImage();
+    const first = screen.getByRole('button', { name: 'Generated image 1' });
+    const second = screen.getByRole('button', { name: 'Generated image 2' });
+    expect(first).toHaveAttribute('aria-pressed', 'true');
+    expect(second).toHaveAttribute('aria-pressed', 'false');
+    expect(first.className).toContain('ring-[#5c45f5]');
+    fireEvent.click(second);
+    expect(first).toHaveAttribute('aria-pressed', 'false');
+    expect(second).toHaveAttribute('aria-pressed', 'true');
+    expect(second.className).toContain('ring-[#5c45f5]');
+
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      blob: async () => new Blob(['img'], { type: 'image/png' }),
+    } as Response);
+    const setPending = vi.spyOn(designHome, 'setPendingEditorUpload');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit as Ad' }));
+
+    await screen.findByText(/upload=1/);
+    expect(fetchMock).toHaveBeenCalledWith('https://cdn.example/two.png');
+    expect(setPending).toHaveBeenCalledTimes(1);
+    expect(takePendingEditorUpload()?.type).toBe('image/png');
+    expect(screen.getByTestId('studio-location').textContent).toBe(editorStartUrl({
+      preset: 'instagramPortrait',
+      mode: 'photo',
+      upload: true,
+    }));
+  });
+
+  it('shows an error toast when the generated file cannot be opened', async () => {
+    renderTrackedPage();
+    await generateImage();
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('The file could not be opened.'));
+    const setPending = vi.spyOn(designHome, 'setPendingEditorUpload');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit as Ad' }));
+
+    expect(await screen.findByText('Could not open in the editor')).toBeInTheDocument();
+    expect(screen.getByText('Could not open in the editor').closest('.destructive')).toBeTruthy();
+    expect(screen.getByTestId('studio-location').textContent).toBe('/');
+    expect(setPending).not.toHaveBeenCalled();
+    expect(takePendingEditorUpload()).toBeNull();
+    expect(screen.getByRole('button', { name: 'Edit as Ad' })).toBeEnabled();
+    expect(screen.queryByText(/\b(kling|veo|runway|gemini|fal-ai|minimax|wan)\b/i)).not.toBeInTheDocument();
   });
 });
 
