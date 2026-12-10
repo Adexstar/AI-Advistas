@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Ban, Check, ChevronDown, Clock, CloudUpload, Crown, Image as ImageIcon, Images, Loader2, Palette, Plus, Sparkles, X } from 'lucide-react';
+import { Ban, Check, ChevronDown, Clock, CloudUpload, Crown, Image as ImageIcon, Images, Loader2, Palette, PenTool, Plus, Sparkles, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { usePlan } from '@/hooks/usePlan';
 import { shouldRefreshCredits } from '@/services/billing/lockedPlan';
@@ -13,6 +13,8 @@ import { ADVISTA_STYLES, styleById, type AdStyle } from '@/lib/adStudio/styles';
 import { StyleStore } from '@/lib/adStudio/styleStore';
 import { ACCEPT, checkFile, isStorageFullMessage, uploadAttachment } from '@/lib/adStudio/uploads';
 import { downloadDataUrl } from '@/lib/adStudio/build';
+import { AD_FORMATS } from '@/lib/adStudio/formats';
+import { editorStartUrl, setPendingEditorUpload } from '@/lib/designHome';
 import { useProviders } from '@/lib/adStudio/providers';
 import {
   generationAttempt, generationDone, generationRequestId, invokeGeneration, keepWatching, rememberedJob, rememberJob,
@@ -212,7 +214,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
   const [phase, setPhase] = useState('');
   const [error, setError] = useState('');
   const [storageBlock, setStorageBlock] = useState<number | null>(null);
-  const [result, setResult] = useState<{ mode: MediaMode; urls: string[] } | null>(null);
+  const [result, setResult] = useState<{ mode: MediaMode; urls: string[]; ratio: string } | null>(null);
   const [downloading, setDownloading] = useState(false);
   const mounted = useRef(true);
   const photoRef = useRef<HTMLInputElement>(null);
@@ -404,7 +406,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
         setError(nextMode === 'image' ? 'No image was returned.' : 'No video was returned.');
         return;
       }
-      setResult({ mode: nextMode, urls });
+      setResult({ mode: nextMode, urls, ratio: nextMode === 'video' ? videoRatio : imageRatio });
     } catch (failure) {
       running.current = false;
       if (!mounted.current) return;
@@ -899,6 +901,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
           <ResultView
             mode={showing.mode}
             urls={showing.urls}
+            ratio={showing.ratio}
             downloading={downloading}
             onDownload={download}
             onAnother={() => { setResult(null); setError(''); }}
@@ -1477,25 +1480,162 @@ function Thumb({ file, onRemove }: { file: LocalFile; onRemove: () => void }) {
   );
 }
 
-function ResultView({ mode, urls, downloading, onDownload, onAnother }: { mode: MediaMode; urls: string[]; downloading: boolean; onDownload: () => void; onAnother: () => void }) {
+/** Editor artboard whose ratio is closest to the generated frame. */
+function presetForGenerated(ratio: string, mode: MediaMode): string {
+  const fallback = mode === 'video' ? 'reels' : 'instagramPortrait';
+  const [width, height] = ratio.split(':').map(Number);
+  if (!width || !height) return fallback;
+  let best = fallback;
+  let bestGap = Number.POSITIVE_INFINITY;
+  const seen = new Set<string>();
+  for (const format of AD_FORMATS) {
+    for (const size of format.sizes) {
+      if (seen.has(size.preset)) continue;
+      seen.add(size.preset);
+      const [presetWidth, presetHeight] = size.ratio.split(':').map(Number);
+      if (!presetWidth || !presetHeight) continue;
+      const gap = Math.abs(width / height - presetWidth / presetHeight);
+      if (gap < bestGap) {
+        bestGap = gap;
+        best = size.preset;
+      }
+    }
+  }
+  return best;
+}
+
+function frameAspectClass(ratio: string): string {
+  if (ratio === '1:1') return 'aspect-square';
+  if (ratio === '4:5') return 'aspect-[4/5]';
+  if (ratio === '16:9') return 'aspect-video';
+  return 'aspect-[9/16]';
+}
+
+function editorFile(blob: Blob, video: boolean): File {
+  const type = blob.type || (video ? 'video/mp4' : 'image/png');
+  const subtype = type.split('/')[1]?.split(';')[0]?.split('+')[0] || (video ? 'mp4' : 'png');
+  const ext = subtype === 'jpeg' ? 'jpg' : subtype;
+  return new File([blob], `${video ? 'video' : 'image'}.${ext}`, { type });
+}
+
+function ResultView({ mode, urls, ratio, downloading, onDownload, onAnother }: {
+  mode: MediaMode;
+  urls: string[];
+  ratio: string;
+  downloading: boolean;
+  onDownload: () => void;
+  onAnother: () => void;
+}) {
+  const navigate = useNavigate();
+  const [selected, setSelected] = useState(0);
+  const [opening, setOpening] = useState(false);
+  const openingRef = useRef(false);
+  const alive = useRef(true);
+  const active = urls.length > 0 ? Math.min(selected, urls.length - 1) : 0;
+  const selectable = mode === 'image' && urls.length > 1;
+
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
+
+  const openEditor = async () => {
+    const url = urls[active];
+    if (!url || openingRef.current) return;
+    openingRef.current = true;
+    setOpening(true);
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error('The file could not be opened.');
+      const blob = await response.blob();
+      if (!alive.current) return;
+      const video = mode === 'video';
+      setPendingEditorUpload(editorFile(blob, video));
+      navigate(editorStartUrl({
+        preset: presetForGenerated(ratio, mode),
+        mode: video ? 'video' : 'photo',
+        upload: true,
+      }));
+    } catch (error) {
+      if (!alive.current) return;
+      const description = error instanceof Error && error.message ? error.message : 'Try again.';
+      toast({ title: 'Could not open in the editor', description, variant: 'destructive' });
+    } finally {
+      openingRef.current = false;
+      if (alive.current) setOpening(false);
+    }
+  };
+
   return (
     <div className="mt-4">
-      <div className={cn('overflow-hidden rounded-[28px] bg-white shadow-[0_18px_50px_-28px_rgba(60,40,120,0.55)]', urls.length > 1 && 'grid grid-cols-2 gap-1 p-1')}>
-        {urls.map((url) => (
-          mode === 'video' ? (
-            <video key={url} src={url} controls playsInline className="aspect-[9/16] w-full bg-black object-contain" aria-label="Generated video" />
-          ) : (
-            <img key={url} src={url} alt="Generated image" className="w-full object-cover" />
-          )
-        ))}
+      <div className={cn(
+        'rounded-[28px] bg-white shadow-[0_18px_50px_-28px_rgba(60,40,120,0.55)]',
+        selectable ? 'grid grid-cols-2 gap-3 p-3' : 'overflow-hidden',
+      )}>
+        {urls.map((url, index) => {
+          if (mode === 'video') {
+            return (
+              <video
+                key={`${url}-${index}`}
+                src={url}
+                controls
+                playsInline
+                className={cn(frameAspectClass(ratio), 'w-full bg-black object-contain')}
+                aria-label="Generated video"
+              />
+            );
+          }
+          if (!selectable) {
+            return <img key={`${url}-${index}`} src={url} alt="Generated image" className="w-full object-cover" />;
+          }
+          const pressed = index === active;
+          return (
+            <button
+              key={`${url}-${index}`}
+              type="button"
+              aria-pressed={pressed}
+              aria-label={`Generated image ${index + 1}`}
+              onClick={() => setSelected(index)}
+              className={cn(
+                'block w-full overflow-hidden rounded-[22px] text-left outline-none transition',
+                pressed
+                  ? 'ring-2 ring-[#5c45f5] ring-offset-2 ring-offset-white'
+                  : 'ring-2 ring-transparent ring-offset-2 ring-offset-white hover:ring-black/15',
+              )}
+            >
+              <img src={url} alt="" className={cn(frameAspectClass(ratio), 'w-full object-cover')} />
+            </button>
+          );
+        })}
       </div>
-      <div className="mt-4 flex gap-2">
-        <button type="button" onClick={onDownload} disabled={downloading} className="inline-flex h-11 flex-1 items-center justify-center rounded-full bg-[#5c45f5] text-[15px] font-semibold text-white disabled:opacity-60">
-          {downloading ? 'Downloading…' : 'Download'}
+      <div className="mt-4 flex flex-col gap-2">
+        <button
+          type="button"
+          onClick={() => void openEditor()}
+          disabled={opening}
+          aria-busy={opening}
+          className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#5c45f5] px-4 text-[15px] font-semibold text-white transition hover:bg-[#6a54f6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b0b10] disabled:opacity-60"
+        >
+          {opening ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <PenTool className="h-4 w-4" aria-hidden />}
+          {opening ? 'Opening editor…' : 'Edit as Ad'}
         </button>
-        <button type="button" onClick={onAnother} className="inline-flex h-11 flex-1 items-center justify-center rounded-full bg-white text-[15px] font-semibold text-neutral-900 shadow-sm">
-          Make another
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={onDownload}
+            disabled={downloading}
+            className="inline-flex h-11 items-center justify-center rounded-full border border-white/15 bg-[#16161f] px-3 text-[15px] font-semibold text-white transition hover:bg-[#1e1e28] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b0b10] disabled:opacity-60"
+          >
+            {downloading ? 'Downloading…' : 'Download'}
+          </button>
+          <button
+            type="button"
+            onClick={onAnother}
+            className="inline-flex h-11 items-center justify-center rounded-full bg-white px-3 text-[15px] font-semibold text-neutral-950 shadow-sm transition hover:bg-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b0b10]"
+          >
+            Make another
+          </button>
+        </div>
       </div>
     </div>
   );
