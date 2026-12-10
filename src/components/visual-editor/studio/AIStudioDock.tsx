@@ -37,12 +37,13 @@ import { StorageFullNotice } from '@/components/billing/StorageFullNotice';
 import { creditsReturnedOf, isStorageFullPayload } from '@/services/billing/storageQuota';
 import { MESSAGES, planSlug, roundMotionSeconds, shouldRefreshCredits, type CharacterOrientation, type Resolution, type Tier } from '@/services/billing/lockedPlan';
 import {
-  COMPOSER_ASPECTS, COMPOSER_DURATIONS, QUALITY_COPY, QUALITY_TIERS, VIDEO_HINT,
-  attachmentKind, canSendStudio, chipsFor, composerAspect, durationAvailable, generateLabel,
+  COMPOSER_ASPECTS, COMPOSER_DURATIONS, QUALITY_COPY, QUALITY_TIERS, STUDIO_ARTWORK_HINT, STUDIO_TEXT_ACTION, VIDEO_HINT,
+  attachmentKind, canSendStudio, chipsFor, composerAspect, dockBlockReason, durationAvailable, generateLabel,
   initialVideoSettings, legalVideoSettings, quoteCredits, quoteMessageOf, quoteStudio, referenceHold, resolutionChoices,
   sessionEmptyCopy, studioImageBody, studioVideoBody, withReference,
   type ComposerAspect, type StudioMode, type StudioReference, type VideoSettings,
 } from './studioComposer';
+import { SessionThumb } from './SessionThumb';
 
 const DRAFT_KEY = 'advista.studio.draft';
 
@@ -67,6 +68,7 @@ export const AIStudioDock: React.FC<{
   onAddImage: (url: string) => void;
   onAddVideo: (url: string) => void;
   onClose?: () => void;
+  onOpenText?: () => void;
 }> = ({
   canvasWidth,
   canvasHeight,
@@ -81,6 +83,7 @@ export const AIStudioDock: React.FC<{
   onAddImage,
   onAddVideo,
   onClose,
+  onOpenText,
 }) => {
   const { user } = useAuth();
   const { currentPlan, creditBalance, refresh } = usePlan();
@@ -264,6 +267,45 @@ export const AIStudioDock: React.FC<{
     allowance: meter?.allowance ?? null,
     uses: credits,
   });
+  const planMessage = motionOn && plan === 'free'
+    ? MESSAGES.motionPlan
+    : talkingOn && plan === 'free'
+      ? MESSAGES.talkingPlan
+      : '';
+  const referenceNeeded = talkingOn
+    ? (!selectedCharacter && !talkingPortrait
+      ? 'Add a character or a portrait.'
+      : !selectedCharacter && !talkingConsent
+        ? 'Confirm you can use this portrait.'
+        : talkingSource === 'script' && !talkingScript.trim()
+          ? 'Write a script for the person to say.'
+          : talkingSource === 'audio' && !talkingAudio
+            ? 'Upload the audio they should speak.'
+            : '')
+    : motionOn
+      ? (!motionReference
+        ? 'Add a reference video.'
+        : !selectedCharacter && !motionImage
+          ? 'Add a character or a still of the person.'
+          : '')
+      : mode === 'video' && !hasReference
+        ? (characterVideo ? 'Choose an approved frame first.' : 'Add a photo or video first.')
+        : '';
+  const blockReason = dockBlockReason({
+    busy: busy || previewBusy,
+    uploading: hold.uploading || productBusy || motionUploading,
+    unavailable: falReady === false,
+    unavailableMessage: MESSAGES.notConfigured,
+    overBudget,
+    prompt,
+    promptRequired: !motionOn && !talkingOn,
+    referenceNeeded,
+    lengthMessage: talkingLengthNote || motionLengthNote || '',
+    planMessage,
+    quoteOk: quote.ok,
+    quoteMessage: quoteMessageOf(quote, false),
+  });
+  const generateHint = ready ? '' : (blockReason || 'Finish the required steps to generate.');
   const showVideoHint = mode === 'video' && !motionOn && !talkingOn && !hasReference && !hold.uploading && !selectedCharacter;
   const quoteMessage = motionOn || talkingOn ? '' : quoteMessageOf(quote, showVideoHint);
 
@@ -774,6 +816,19 @@ export const AIStudioDock: React.FC<{
       )}
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <div data-testid="studio-artwork-hint" className="mb-3 flex shrink-0 items-center gap-2 rounded-lg border border-white/10 bg-black/25 px-2.5 py-2">
+          <p className="min-w-0 flex-1 text-[11px] leading-snug text-[#b7bac4]">{STUDIO_ARTWORK_HINT}</p>
+          {onOpenText && (
+            <button
+              type="button"
+              data-testid="studio-open-text"
+              onClick={onOpenText}
+              className="shrink-0 rounded-md px-2 py-1 text-[11px] font-semibold text-[#C8BEFF] hover:bg-white/10"
+            >
+              {STUDIO_TEXT_ACTION}
+            </button>
+          )}
+        </div>
         <div className="mb-3 flex shrink-0 flex-col items-start gap-2">
           {!motionOn && !talkingOn && chipsFor(mode).map((chip) => (
             <button
@@ -904,7 +959,7 @@ export const AIStudioDock: React.FC<{
               value={prompt}
               onChange={(event) => setPrompt(event.target.value)}
               rows={compact ? 2 : 3}
-              placeholder={motionOn ? 'Optional. Describe a scene or product change.' : mode === 'video' ? 'Describe the motion.' : 'Describe the picture.'}
+              placeholder={motionOn ? 'Optional. Describe a scene or product change.' : mode === 'video' ? 'Describe the motion in the artwork.' : 'Describe the artwork. Not the headline or CTA.'}
               className="mb-2.5 min-h-[64px] w-full resize-none bg-transparent text-[13.5px] leading-snug text-[#f0f0f2] outline-none placeholder:text-[#888888]"
             />
           )}
@@ -969,6 +1024,7 @@ export const AIStudioDock: React.FC<{
             <button
               type="button"
               aria-label="Send"
+              title={generateHint || 'Send'}
               disabled={!ready}
               onClick={() => void create()}
               className={cn(
@@ -1095,11 +1151,13 @@ export const AIStudioDock: React.FC<{
               <div className="space-y-2">
                 {results.map((result) => (
                   <div key={result.id} className="rounded-[10px] border border-[#3D3D3D] bg-[#1A1A1A] p-2">
-                    {result.kind === 'image' ? (
-                      <img src={result.url} alt="" className="mb-2 aspect-video w-full rounded-md object-cover" />
-                    ) : (
-                      <video src={result.url} className="mb-2 aspect-video w-full rounded-md" controls />
-                    )}
+                    <SessionThumb className="mb-2 aspect-video w-full rounded-md p-1.5">
+                      {result.kind === 'image' ? (
+                        <img src={result.url} alt="" className="h-full w-full object-contain" />
+                      ) : (
+                        <video src={result.url} className="h-full w-full object-contain" controls />
+                      )}
+                    </SessionThumb>
                     <div className="flex gap-2">
                       <button
                         type="button"
@@ -1126,6 +1184,8 @@ export const AIStudioDock: React.FC<{
           data-testid="studio-create"
           onClick={() => void create()}
           disabled={!ready}
+          title={generateHint || undefined}
+          aria-describedby={generateHint ? 'studio-generate-hint' : undefined}
           className={cn(
             'flex h-11 w-full items-center justify-center gap-2 rounded-xl text-[13px] font-semibold',
             ready ? 'bg-[#6E56F5] text-white hover:bg-[#5E48E6]' : 'bg-[#2D2D2D] text-[#9A9A9A]',
@@ -1134,6 +1194,11 @@ export const AIStudioDock: React.FC<{
           {busy && <Loader2 className="h-4 w-4 animate-spin" />}
           {generateLabel(credits, busy)}
         </button>
+        {generateHint && (
+          <p id="studio-generate-hint" data-testid="studio-generate-hint" className="mt-2 text-[11px] leading-snug text-[#c4c6cc]">
+            {generateHint}
+          </p>
+        )}
 
         {meter && (
           <div

@@ -4,6 +4,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { MESSAGES } from '@/services/billing/lockedPlan';
+import { WORKSPACE_ROLES } from '@/lib/workspaceRoles';
 
 const planState = vi.hoisted(() => ({
   current: 'pro',
@@ -440,6 +441,8 @@ describe('Ad Studio composer', () => {
       </QueryClientProvider>,
     );
     expect(screen.getByRole('heading', { name: /What ad are we making today/ })).toBeInTheDocument();
+    expect(screen.getByTestId('ad-studio-workspace-role')).toHaveTextContent(WORKSPACE_ROLES.adStudio.description);
+    expect(screen.getByTestId('ad-studio-workspace-role').textContent?.toLowerCase()).not.toMatch(/kling|veo|runway|openai|gemini|flux|seedream|endpoint/);
     expect(screen.getByRole('button', { name: 'Add files' })).toBeInTheDocument();
     expect(screen.getByText('A vertical video built from scenes on the timeline.')).toBeInTheDocument();
     const button = screen.getByRole('button', { name: 'Create image or video' });
@@ -447,6 +450,7 @@ describe('Ad Studio composer', () => {
     fireEvent.click(button);
     const page = screen.getByTestId('create-media-page');
     expect(within(page).getByRole('heading', { name: PAGE_TITLE })).toBeInTheDocument();
+    expect(within(page).getByTestId('create-media-role')).toHaveTextContent(WORKSPACE_ROLES.create.description);
     expect(screen.queryByRole('heading', { name: /What ad are we making today/ })).not.toBeInTheDocument();
     fireEvent.click(within(page).getByRole('button', { name: 'Close' }));
     expect(screen.getByRole('heading', { name: /What ad are we making today/ })).toBeInTheDocument();

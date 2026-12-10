@@ -27,6 +27,8 @@ import {
   Sparkles, Mic, ChevronDown, Heart, ChevronLeft, Play, SlidersHorizontal,
 } from 'lucide-react';
 import { templateIsVideo, visibleTemplates } from '@/components/visual-editor/editorMode';
+import { STUDIO_ARTWORK_HINT } from '@/components/visual-editor/studio/studioComposer';
+import { SessionThumb } from '@/components/visual-editor/studio/SessionThumb';
 
 const PANEL = 'studio-panel flex h-full min-h-0 flex-col';
 const HEAD = 'px-4 py-3 border-b border-[#454545]';
@@ -1169,14 +1171,24 @@ export const AIStudioPanel: React.FC<{
   const mounted = useRef(true);
   useEffect(() => () => { mounted.current = false; }, []);
 
-  const canGenerate = prompt.trim().length >= 5 && !busy;
+  const selectedSrc = typeof selected?.getSrc === 'function' ? selected.getSrc() : selected?.src;
+  const photoReady = typeof selectedSrc === 'string' && selectedSrc.startsWith('http');
+  const needsPhoto = activeTab === 'videos' && !photoReady;
+  const promptReady = prompt.trim().length >= 5;
+  const canGenerate = promptReady && !busy && !needsPhoto;
+  const generateHint = busy
+    ? 'Generating. Wait for this to finish.'
+    : !promptReady
+      ? 'Enter at least 5 words describing the artwork.'
+      : needsPhoto
+        ? 'Select a photo on the canvas first.'
+        : '';
 
   const generate = async () => {
     if (!canGenerate) return;
     setBusy(true);
     try {
-      const selectedSrc = typeof selected?.getSrc === 'function' ? selected.getSrc() : selected?.src;
-      const photo = typeof selectedSrc === 'string' && selectedSrc.startsWith('http') ? selectedSrc : '';
+      const photo = photoReady ? selectedSrc : '';
       if (activeTab === 'videos' && !photo) {
         throw new Error('Add a photo. Text alone cannot generate a video.');
       }
@@ -1241,11 +1253,12 @@ export const AIStudioPanel: React.FC<{
 
       <div className="flex-1 min-h-0 overflow-y-auto p-4">
         <div className="mb-2 flex items-center gap-2">
-          <p className="text-[13px] font-semibold text-white">Describe what you want to create</p>
+          <p className="text-[13px] font-semibold text-white">Describe the artwork</p>
           {activeTab === 'videos' && (
             <span className="rounded bg-[#3D3D3D] px-1.5 py-0.5 text-[10px] text-[#CCCCCC]">{videoCost ?? 20} credits · needs a photo</span>
           )}
         </div>
+        <p data-testid="panel-artwork-hint" className="mb-3 text-[11px] leading-snug text-[#AAAAAA]">{STUDIO_ARTWORK_HINT}</p>
 
         {activeTab === 'videos' && (
           <div className="mb-3">
@@ -1281,9 +1294,11 @@ export const AIStudioPanel: React.FC<{
           <div className="flex gap-2 overflow-x-auto no-scrollbar">
             {results.slice(0, 3).map((url) => (
               <button key={url} onClick={() => placeResult(url)} className="h-20 min-w-[80px] flex-1 overflow-hidden rounded-lg">
-                {activeTab === 'videos'
-                  ? <video src={url} className="h-full w-full object-cover" />
-                  : <img src={url} alt="" className="h-full w-full object-cover" />}
+                <SessionThumb className="h-full w-full rounded-lg p-1">
+                  {activeTab === 'videos'
+                    ? <video src={url} className="h-full w-full object-contain" />
+                    : <img src={url} alt="" className="h-full w-full object-contain" />}
+                </SessionThumb>
               </button>
             ))}
           </div>
@@ -1303,11 +1318,13 @@ export const AIStudioPanel: React.FC<{
                 <button
                   key={url}
                   onClick={() => placeResult(url)}
-                  className="aspect-square overflow-hidden rounded-lg border border-[#3D3D3D] hover:border-primary"
+                  className="aspect-square overflow-hidden rounded-lg"
                 >
-                  {activeTab === 'videos'
-                    ? <video src={url} className="h-full w-full object-cover" />
-                    : <img src={url} alt="AI result" className="h-full w-full object-cover" />}
+                  <SessionThumb className="h-full w-full rounded-lg p-1">
+                    {activeTab === 'videos'
+                      ? <video src={url} className="h-full w-full object-contain" />
+                      : <img src={url} alt="Generated artwork" className="h-full w-full object-contain" />}
+                  </SessionThumb>
                 </button>
               ))}
             </div>
@@ -1319,6 +1336,8 @@ export const AIStudioPanel: React.FC<{
         <button
           onClick={generate}
           disabled={!canGenerate}
+          title={generateHint || undefined}
+          aria-describedby={generateHint ? 'panel-generate-hint' : undefined}
           className={`flex h-11 w-full items-center justify-center gap-2 rounded-lg text-[13px] font-semibold transition-colors ${
             canGenerate ? 'bg-primary text-primary-foreground hover:bg-[#5E48E6]' : 'bg-[#2D2D2D] text-[#CCCCCC]'
           }`}
@@ -1326,6 +1345,9 @@ export const AIStudioPanel: React.FC<{
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
           {busy ? (rendering || 'Generating…') : `${GENERATE_LABEL[activeTab]} · ${activeTab === 'videos' ? `${videoCost ?? 20} credits` : '1 credit'}`}
         </button>
+        {generateHint && (
+          <p id="panel-generate-hint" data-testid="panel-generate-hint" className="mt-2 text-[11px] leading-snug text-[#c4c6cc]">{generateHint}</p>
+        )}
         {rendering && !busy && <p className="mt-2 text-xs text-[#C8BEFF]">{rendering}</p>}
       </div>
     </div>

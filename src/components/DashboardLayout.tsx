@@ -48,6 +48,7 @@ import MobileBottomNav from "@/components/MobileBottomNav";
 import NotifyBadge from "@/components/ui/NotifyBadge";
 import { CreateNewMenu } from "@/components/CreateNewMenu";
 import { BrandMark } from "@/components/brand/BrandMark";
+import { WORKSPACE_ROLES } from "@/lib/workspaceRoles";
 
 
 type NavItem = {
@@ -58,6 +59,7 @@ type NavItem = {
   disabled?: boolean;
   notify?: number;
   soon?: boolean;
+  hint?: string;
 };
 
 type NavGroup = { title: string; items: NavItem[] };
@@ -66,13 +68,13 @@ const navGroups: NavGroup[] = [
   {
     title: "Creative Workspace",
     items: [
-      { name: "Create", href: "/create", icon: Home },
-      { name: "Ad Studio", href: "/ad-studio", icon: Clapperboard },
+      { name: "Create", href: "/create", icon: Home, hint: WORKSPACE_ROLES.create.description },
+      { name: "Ad Studio", href: "/ad-studio", icon: Clapperboard, hint: WORKSPACE_ROLES.adStudio.description },
       { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
       { name: "Campaigns", href: "/campaigns", icon: Megaphone },
       { name: "Create Ad", href: "/create-ad", icon: Plus },
       { name: "Templates", href: "/templates", icon: LayoutTemplate },
-      { name: "Visual Editor", href: "/visual-editor", icon: PenTool },
+      { name: "Visual Editor", href: "/visual-editor", icon: PenTool, hint: WORKSPACE_ROLES.visualEditor.description },
       { name: "Brand Kit", href: "/brand-kit", icon: Palette },
     ],
   },
@@ -127,9 +129,9 @@ const pageMeta: { match: (p: string) => boolean; title: string; description: str
   { match: (p) => p.startsWith("/dashboard"), title: "Dashboard", description: "Overview of business performance." },
   { match: (p) => p.startsWith("/campaigns"), title: "Campaigns", description: "Track, pause, and edit running ads." },
   { match: (p) => p.startsWith("/template"), title: "Templates", description: "Browse and customize creative templates." },
-  { match: (p) => p.startsWith("/visual-editor") || p.startsWith("/ad-editor"), title: "Visual Editor", description: "Design and edit creatives." },
-  { match: (p) => p === "/create" || p.startsWith("/create?"), title: "Create", description: "Start a design or continue a draft." },
-  { match: (p) => p.startsWith("/ad-studio"), title: "Ad Studio", description: "Describe an ad, review the plan, build it." },
+  { match: (p) => p.startsWith("/visual-editor") || p.startsWith("/ad-editor"), title: "Visual Editor", description: WORKSPACE_ROLES.visualEditor.description },
+  { match: (p) => p === "/create" || p.startsWith("/create?"), title: "Create", description: WORKSPACE_ROLES.create.description },
+  { match: (p) => p.startsWith("/ad-studio"), title: "Ad Studio", description: WORKSPACE_ROLES.adStudio.description },
   { match: (p) => p.startsWith("/create-ad"), title: "Create ad", description: "Campaign setup" },
   { match: (p) => p.startsWith("/billing"), title: "Billing", description: "Manage your plan and credits." },
   { match: (p) => p.startsWith("/settings"), title: "Settings", description: "Preferences and account details." },
@@ -203,10 +205,12 @@ const NavItemRow = ({
       end={item.href === "/dashboard" || item.href === "/admin" || item.href === "/create"}
       aria-disabled={item.soon || undefined}
       tabIndex={item.soon ? -1 : undefined}
+      title={!collapsed && item.hint ? item.hint : undefined}
       className={({ isActive }) =>
         cn(
-          "group flex h-10 items-center gap-2.5 rounded-lg px-3 text-sm font-medium transition-all",
-          collapsed && "justify-center px-0",
+          "group flex items-center gap-2.5 rounded-lg px-3 text-sm font-medium transition-all",
+          item.hint && !collapsed ? "min-h-10 py-2" : "h-10",
+          collapsed && "h-10 justify-center px-0",
           item.soon && "pointer-events-none opacity-60",
           isActive
             ? "bg-primary text-primary-foreground shadow-sm"
@@ -214,10 +218,15 @@ const NavItemRow = ({
         )
       }
     >
-      <Icon className="h-[18px] w-[18px] shrink-0" />
+      <Icon className={cn("h-[18px] w-[18px] shrink-0", item.hint && !collapsed && "mt-0.5 self-start")} />
       {!collapsed && (
         <>
-          <span className="flex-1 text-truncate">{item.name}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate">{item.name}</span>
+            {item.hint && (
+              <span className="mt-0.5 block text-[11px] font-normal leading-snug opacity-80">{item.hint}</span>
+            )}
+          </span>
           {item.soon ? (
             <span className="rounded-[10px] bg-primary/15 px-1.5 py-[2px] text-[9px] font-bold tracking-wide text-primary">
               SOON
@@ -238,7 +247,10 @@ const NavItemRow = ({
   return (
     <Tooltip delayDuration={100}>
       <TooltipTrigger asChild>{link}</TooltipTrigger>
-      <TooltipContent side="right" className="font-medium">{item.name}</TooltipContent>
+        <TooltipContent side="right" className="max-w-[220px]">
+          <p className="font-medium">{item.name}</p>
+          {item.hint ? <p className="mt-1 text-xs font-normal leading-snug opacity-80">{item.hint}</p> : null}
+        </TooltipContent>
     </Tooltip>
   );
 };

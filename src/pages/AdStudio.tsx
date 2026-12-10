@@ -25,6 +25,7 @@ import { checkFile, imageUrlsOf, logoUrlOf, uploadAttachment } from '@/lib/adStu
 import { planSlug } from '@/services/billing/lockedPlan';
 import { editorTarget, formatById, sizeFor } from '@/lib/adStudio/formats';
 import type { BrandContext } from '@/lib/adStudio/compose';
+import { WORKSPACE_ROLES } from '@/lib/workspaceRoles';
 
 type View = 'compose' | 'planning' | 'ready' | 'review' | 'building' | 'result' | 'error';
 interface Failure { title: string; message: string; retry: 'plan' | 'build' }
@@ -417,9 +418,14 @@ const AdStudio: React.FC = () => {
   const videoImageCount = reviewFilmImageCount(httpPhotos, scenePhotos, (session.plan?.scenes.length ?? 0) > 0);
 
   const heading = (
-    <h1 className="text-center text-[30px] font-semibold leading-tight tracking-tight text-white sm:text-[40px]">
-      What <span className="ad-studio-gradient-text">ad</span> are we making today?
-    </h1>
+    <div className="space-y-2 text-center">
+      <h1 className="text-[30px] font-semibold leading-tight tracking-tight text-white sm:text-[40px]">
+        What <span className="ad-studio-gradient-text">ad</span> are we making today?
+      </h1>
+      <p data-testid="ad-studio-workspace-role" className="text-sm font-normal text-white/60">
+        {WORKSPACE_ROLES.adStudio.description}
+      </p>
+    </div>
   );
 
   let body: React.ReactNode;

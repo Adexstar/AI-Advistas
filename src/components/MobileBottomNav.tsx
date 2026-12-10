@@ -9,19 +9,28 @@ import {
   Home, LayoutDashboard, Megaphone, LayoutTemplate, MoreHorizontal, Clapperboard,
   CreditCard, Settings, LogOut, Palette, PenTool, ImageIcon, BarChart3, Plus,
 } from "lucide-react";
+import { WORKSPACE_ROLES } from "@/lib/workspaceRoles";
+
+type BarItem = {
+  name: string;
+  href: string;
+  icon: typeof Home;
+  primary?: boolean;
+  hint?: string;
+};
 
 // Dashboard lives in More so Ad Studio can take its place in the bar.
-const items = [
-  { name: "Create", href: "/create", icon: Home, primary: true },
-  { name: "Ad Studio", href: "/ad-studio", icon: Clapperboard },
+const items: BarItem[] = [
+  { name: "Create", href: "/create", icon: Home, primary: true, hint: WORKSPACE_ROLES.create.description },
+  { name: "Ad Studio", href: "/ad-studio", icon: Clapperboard, hint: WORKSPACE_ROLES.adStudio.description },
   { name: "Campaigns", href: "/campaigns", icon: Megaphone },
   { name: "Templates", href: "/templates", icon: LayoutTemplate },
 ];
 
-const moreLinks = [
+const moreLinks: BarItem[] = [
   { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { name: "Create Ad", href: "/create-ad", icon: Plus },
-  { name: "Visual Editor", href: "/visual-editor", icon: PenTool },
+  { name: "Visual Editor", href: "/visual-editor", icon: PenTool, hint: WORKSPACE_ROLES.visualEditor.description },
   { name: "Brand Kit", href: "/brand-kit", icon: Palette },
   { name: "Media Library", href: "/media-library", icon: ImageIcon },
   { name: "Analytics", href: "/analytics", icon: BarChart3 },
@@ -58,7 +67,8 @@ const MobileBottomNav = () => {
                 key={item.name}
                 to={item.href}
                 end={item.href === "/create"}
-                aria-label={item.name}
+                aria-label={item.hint ? `${item.name}. ${item.hint}` : item.name}
+                title={item.hint}
                 className={cn(
                   "flex min-w-0 flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-[10px] font-medium",
                   active || (item.primary && pathname === "/create") ? "text-primary" : "text-muted-foreground"
@@ -105,10 +115,17 @@ const MobileBottomNav = () => {
                 <Button
                   key={link.href}
                   variant="outline"
-                  className="justify-start"
+                  className={cn("justify-start whitespace-normal text-left", link.hint ? "h-auto py-2.5" : "h-10")}
+                  title={link.hint}
                   onClick={() => { setMoreOpen(false); navigate(link.href); }}
                 >
-                  <Icon className="mr-2 h-4 w-4" /> {link.name}
+                  <Icon className="mr-2 h-4 w-4" />
+                  <span className="min-w-0 text-left">
+                    <span className="block">{link.name}</span>
+                    {link.hint ? (
+                      <span className="mt-0.5 block text-[11px] font-normal leading-snug text-muted-foreground">{link.hint}</span>
+                    ) : null}
+                  </span>
                 </Button>
               );
             })}
