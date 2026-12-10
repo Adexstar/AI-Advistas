@@ -10,10 +10,18 @@ import { ACCEPT, checkFile, isStorageFullMessage, uploadAttachment } from '@/lib
 import { creditMeter, creditResetLabel, creditShortfallText, creditsFit, creditsMeterText, dailyCreditsText, dailyResetLabel } from '@/components/ad-studio/CreateMediaPage';
 import { CharacterControls } from '@/components/characters/CharacterControls';
 import { CharacterVideoSteps } from '@/components/characters/CharacterVideoSteps';
+import { AdStudioLibraryDrawer } from '@/components/ad-studio/AdStudioLibraryDrawer';
+import { CopyMotionPanel, VideoStyleToggle } from '@/components/ad-studio/CopyMotionPanel';
+import { planLibraryUse } from '@/components/ad-studio/libraryAssets';
+import type { MediaAsset } from '@/hooks/useMediaLibrary';
 import { useCharacters } from '@/hooks/useCharacters';
 import { useCharacterFrames } from '@/hooks/useCharacterFrames';
 import { characterPreviewUrls, characterStillRequest } from '@/lib/characters/request';
 import { framesForVideo, previewCreditsLabel, withCharacterId } from '@/lib/characters/videoFlow';
+import {
+  canSendMotion, motionLengthMessage, motionSizeProblem, motionTier, motionVideoRequest, quoteMotionClip, readVideoDuration, secondsFromLibraryAsset,
+  type MotionClip, type MotionStill, type VideoStyle,
+} from '@/lib/adStudio/motion';
 import type { UgcLook } from '@/lib/characters/looks';
 import { pixelsFor } from '@/lib/adStudio/createMedia';
 import { quoteCharacterImage } from '@/services/billing/lockedPlan';
@@ -21,7 +29,7 @@ import { generationAttempt, generationDone, invokeGeneration, keepWatching, resu
 import { BestLockNote, ProBadge, bestTierLocked, fallbackTier } from '@/components/billing/BestQualityLock';
 import { StorageFullNotice } from '@/components/billing/StorageFullNotice';
 import { creditsReturnedOf, isStorageFullPayload } from '@/services/billing/storageQuota';
-import { MESSAGES, planSlug, shouldRefreshCredits, type Resolution, type Tier } from '@/services/billing/lockedPlan';
+import { MESSAGES, planSlug, roundMotionSeconds, shouldRefreshCredits, type CharacterOrientation, type Resolution, type Tier } from '@/services/billing/lockedPlan';
 import {
   COMPOSER_ASPECTS, COMPOSER_DURATIONS, QUALITY_COPY, QUALITY_TIERS, VIDEO_HINT,
   attachmentKind, canSendStudio, chipsFor, composerAspect, durationAvailable, generateLabel,
@@ -48,6 +56,7 @@ export const AIStudioDock: React.FC<{
   selectedUrl?: string | null;
   initialCharacterId?: string | null;
   initialMode?: StudioMode;
+  initialMotion?: boolean;
   onAddImage: (url: string) => void;
   onAddVideo: (url: string) => void;
   onClose?: () => void;
@@ -60,6 +69,7 @@ export const AIStudioDock: React.FC<{
   selectedUrl,
   initialCharacterId,
   initialMode,
+  initialMotion = false,
   onAddImage,
   onAddVideo,
   onClose,
@@ -68,7 +78,14 @@ export const AIStudioDock: React.FC<{
   const { currentPlan, creditBalance, refresh } = usePlan();
   const plan = planSlug(currentPlan, true);
   const providers = useProviders();
-  const [mode, setMode] = useState<StudioMode>('image');
+  const [mode, setMode] = useState<StudioMode>(initialMotion ? 'video' : 'image');
+  const [videoStyle, setVideoStyle] = useState<VideoStyle>(initialMotion ? 'motion' : 'standard');
+  const [orientation, setOrientation] = useState<CharacterOrientation>('image');
+  const [keepSound, setKeepSound] = useState(true);
+  const [motionReference, setMotionReference] = useState<MotionClip | null>(null);
+  const [motionImage, setMotionImage] = useState<MotionStill | null>(null);
+  const [motionUploading, setMotionUploading] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [prompt, setPrompt] = useState('');
   const [aspect, setAspect] = useState<ComposerAspect>(() => composerAspect(canvasWidth, canvasHeight));
   const [settings, setSettings] = useState<VideoSettings>(initialVideoSettings);
@@ -114,9 +131,13 @@ export const AIStudioDock: React.FC<{
       }
     } catch { /* a bad draft should not block the panel */ }
     if (initialCharacterId) setCharacterId(initialCharacterId);
-    if (initialMode === 'video') setMode('video');
+    if (initialMotion || initialMode === 'video') setMode('video');
     else if (initialCharacterId) setMode('image');
-  }, [initialCharacterId, initialMode]);
+    if (initialMotion) {
+      setVideoStyle('motion');
+      setSettings((current) => ({ ...current, tier: 'better' }));
+    }
+  }, [initialCharacterId, initialMode, initialMotion]);
 
   useEffect(() => {
     setApprovedFrame(null);
@@ -128,8 +149,10 @@ export const AIStudioDock: React.FC<{
   const settledTier = fallbackTier(plan, settings.tier);
   const legal = legalVideoSettings(plan, { ...settings, tier: settledTier }, kind === 'mixed' ? 'video' : kind);
   const selectedCharacter = (savedCharacters.data ?? []).find((item) => item.id === characterId) ?? null;
-  const characterVideo = mode === 'video' && !!selectedCharacter;
-  const savedFrames = useCharacterFrames(characterVideo ? selectedCharacter : null);
+  const motionOn = mode === 'video' && videoStyle === 'motion';
+  const motionQuality = motionTier(plan, settings.tier);
+  const characterVideo = mode === 'video' && !!selectedCharacter && !motionOn;
+  const savedFrames = useCharacterFrames(mode === 'video' && selectedCharacter ? selectedCharacter : null);
   const framePhotos = approvedFrame ? framesForVideo(approvedFrame.url, hold.photos) : [];
   const studioQuote = quoteStudio({
     plan,
@@ -150,10 +173,12 @@ export const AIStudioDock: React.FC<{
     })
     : null;
   const characterQuote = mode === 'image' ? stillQuote : null;
-  const quote = characterQuote ?? studioQuote;
+  const motionQuote = quoteMotionClip(plan, motionQuality, orientation, motionReference?.seconds ?? 0);
+  const motionLengthNote = motionReference ? motionLengthMessage(plan, motionQuality, orientation, motionReference.seconds) : null;
+  const quote = motionOn ? motionQuote : (characterQuote ?? studioQuote);
   const falReady = providers.data?.known ? providers.data.raw.fal === true : null;
   const meter = creditMeter(creditBalance);
-  const credits = quoteCredits(quote);
+  const credits = motionOn ? (motionQuote.ok && !motionLengthNote ? motionQuote.credits : null) : quoteCredits(quote);
   const overBudget = credits != null && meter !== null && !creditsFit(credits, meter.remainingMonth, meter.remainingDay);
   const dailyLine = meter ? dailyCreditsText(meter.remainingDay, meter.dailyCap) : '';
   const shortfall = overBudget && meter
@@ -164,23 +189,36 @@ export const AIStudioDock: React.FC<{
     : hold.photos.length > 0 || Boolean(hold.videoUrl);
   const stillCredits = stillQuote?.ok ? stillQuote.credits : null;
   const stillOver = stillCredits != null && meter !== null && !creditsFit(stillCredits, meter.remainingMonth, meter.remainingDay);
-  const ready = canSendStudio({
-    mode,
-    prompt,
-    busy: busy || previewBusy,
-    uploading: hold.uploading || productBusy,
-    hasReference,
-    quoteOk: quote.ok,
-    falReady,
-    overBudget,
-  });
+  const ready = motionOn
+    ? canSendMotion({
+      plan,
+      busy: busy || previewBusy,
+      uploading: hold.uploading || productBusy || motionUploading,
+      hasCharacter: !!selectedCharacter,
+      hasImage: !!motionImage,
+      hasVideo: !!motionReference,
+      quoteOk: motionQuote.ok,
+      lengthOk: !motionLengthNote,
+      falReady,
+      overBudget,
+    })
+    : canSendStudio({
+      mode,
+      prompt,
+      busy: busy || previewBusy,
+      uploading: hold.uploading || productBusy,
+      hasReference,
+      quoteOk: quote.ok,
+      falReady,
+      overBudget,
+    });
   const meterText = creditsMeterText({
     used: meter?.used ?? null,
     allowance: meter?.allowance ?? null,
     uses: credits,
   });
-  const showVideoHint = mode === 'video' && !hasReference && !hold.uploading && !selectedCharacter;
-  const quoteMessage = quoteMessageOf(quote, showVideoHint);
+  const showVideoHint = mode === 'video' && !motionOn && !hasReference && !hold.uploading && !selectedCharacter;
+  const quoteMessage = motionOn ? '' : quoteMessageOf(quote, showVideoHint);
 
   const resolutions = useMemo(() => resolutionChoices(plan, legal.tier), [plan, legal.tier]);
 
@@ -206,6 +244,99 @@ export const AIStudioDock: React.FC<{
     }
     setBestNote(false);
     setSettings((current) => ({ ...current, tier, resolution: tier === 'best' ? '720p' : current.resolution }));
+  };
+
+  const takeMotionVideo = async (file: File) => {
+    if (!user?.id) {
+      toast({ title: 'Sign in to add a file', variant: 'destructive' });
+      return;
+    }
+    const typeProblem = checkFile(file, 'video');
+    const sizeProblem = motionSizeProblem(file.size, file.name);
+    if (typeProblem || sizeProblem) {
+      setError(typeProblem || sizeProblem || '');
+      return;
+    }
+    let raw = 0;
+    try {
+      raw = await readVideoDuration(file);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not read the video length.');
+      return;
+    }
+    const length = motionLengthMessage(plan, motionQuality, orientation, raw);
+    const seconds = roundMotionSeconds(raw);
+    if (length || seconds == null) {
+      setError(length || MESSAGES.motionShort);
+      return;
+    }
+    setMotionUploading(true);
+    setError('');
+    try {
+      const attached = await uploadAttachment(user.id, file, 'video', plan);
+      if (!mounted.current) return;
+      setMotionReference({ name: file.name, url: attached.url, path: attached.path, seconds });
+    } catch (failure) {
+      if (!mounted.current) return;
+      setError(failure instanceof Error ? failure.message : 'Try again.');
+    } finally {
+      if (mounted.current) setMotionUploading(false);
+    }
+  };
+
+  const takeMotionImage = async (file: File) => {
+    if (!user?.id) return;
+    const problem = checkFile(file, 'image');
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    setMotionUploading(true);
+    setError('');
+    try {
+      const attached = await uploadAttachment(user.id, file, 'image', plan);
+      if (!mounted.current) return;
+      setMotionImage({ name: file.name, url: attached.url, path: attached.path });
+    } catch (failure) {
+      if (!mounted.current) return;
+      setError(failure instanceof Error ? failure.message : 'Try again.');
+    } finally {
+      if (mounted.current) setMotionUploading(false);
+    }
+  };
+
+  const useLibraryAsset = (asset: MediaAsset) => {
+    const decision = planLibraryUse({
+      asset,
+      mode: 'video',
+      characterSelected: !!selectedCharacter,
+      hasApprovedFrame: false,
+      photoCount: 0,
+      attachedUrls: [motionReference?.url, motionImage?.url].filter((url): url is string => !!url),
+      copyMotion: true,
+    });
+    if (!decision.ok) {
+      toast({ title: decision.title, description: decision.description, variant: 'destructive' });
+      return false;
+    }
+    const effect = decision.effect;
+    if (effect.kind === 'reference-video') {
+      const known = secondsFromLibraryAsset(asset);
+      const sizeProblem = motionSizeProblem(asset.file_size ?? 0, effect.name);
+      const seconds = known == null ? null : roundMotionSeconds(known);
+      const length = known == null ? 'Could not read the video length.' : motionLengthMessage(plan, motionQuality, orientation, known);
+      if (sizeProblem || length || seconds == null) {
+        toast({ title: sizeProblem || length || MESSAGES.motionShort, description: effect.name, variant: 'destructive' });
+        return false;
+      }
+      setMotionReference({ name: effect.name, url: effect.url, path: effect.path, seconds });
+    } else if (effect.kind === 'character-image') {
+      setMotionImage({ name: effect.name, url: effect.url, path: effect.path });
+    } else {
+      return false;
+    }
+    toast({ title: decision.title, description: decision.description });
+    return true;
   };
 
   const addFiles = async (kind: 'image' | 'video', picked: File[]) => {
@@ -356,6 +487,38 @@ export const AIStudioDock: React.FC<{
           ...current,
         ]);
         setSettingsOpen(false);
+      } else if (motionOn && motionReference) {
+        const videoScope = `editor-motion:${selectedCharacter?.id ?? 'clip'}:${motionReference.seconds}`;
+        const videoAttempt = generationAttempt(videoScope);
+        const { data, error: videoError, pending } = await invokeGeneration('generate-ad-video', resumeBody(videoScope, {
+          ...motionVideoRequest({
+            prompt,
+            tier: motionQuality,
+            orientation,
+            seconds: motionReference.seconds,
+            keepSound,
+            characterId: selectedCharacter?.id,
+            image: motionImage,
+            video: motionReference,
+          }),
+          idempotencyKey: videoAttempt.idempotencyKey,
+          scopeKey: videoAttempt.scopeKey,
+        }), keepWatching(videoScope, () => mounted.current, () => setStatus('Still rendering…')));
+        if (pending) {
+          setStatus('Still rendering…');
+          return;
+        }
+        generationDone(videoScope);
+        if (isStorageFullPayload(data) || (videoError && isStorageFullMessage(videoError))) {
+          setStorageBlock(creditsReturnedOf(data));
+          setError('');
+          setStatus('');
+          return;
+        }
+        if (videoError) throw new Error(videoError);
+        if (typeof data?.videoUrl !== 'string') throw new Error(typeof data?.error === 'string' ? data.error : 'No video was returned.');
+        setResults((current) => [{ id: crypto.randomUUID(), kind: 'video', url: data.videoUrl as string, prompt }, ...current]);
+        setSettingsOpen(false);
       } else {
         const videoScope = selectedCharacter ? `editor-video:${selectedCharacter.id}:${prompt.slice(0, 40)}` : scope;
         const videoAttempt = selectedCharacter ? generationAttempt(videoScope) : attempt;
@@ -473,7 +636,7 @@ export const AIStudioDock: React.FC<{
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <div className="mb-3 flex shrink-0 flex-col items-start gap-2">
-          {chipsFor(mode).map((chip) => (
+          {!motionOn && chipsFor(mode).map((chip) => (
             <button
               key={chip.id}
               type="button"
@@ -509,7 +672,7 @@ export const AIStudioDock: React.FC<{
             </div>
           )}
 
-          <CharacterControls
+          {!(motionOn && plan === 'free') && <CharacterControls
             characters={(savedCharacters.data ?? []).map((item) => ({
               id: item.id,
               name: item.name,
@@ -531,19 +694,55 @@ export const AIStudioDock: React.FC<{
             tierLabel={characterVideo ? 'Preview quality' : undefined}
             showBestNote={characterBestNote}
             onBestNote={setCharacterBestNote}
-          />
+            pickerOnly={motionOn}
+          />}
 
-          <textarea
-            aria-label="Prompt"
-            value={prompt}
-            onChange={(event) => setPrompt(event.target.value)}
-            rows={compact ? 2 : 3}
-            placeholder={mode === 'video' ? 'Describe the motion.' : 'Describe the picture.'}
-            className="mb-2.5 min-h-[64px] w-full resize-none bg-transparent text-[13.5px] leading-snug text-[#f0f0f2] outline-none placeholder:text-[#888888]"
-          />
+          {mode === 'video' && (
+            <VideoStyleToggle
+              value={videoStyle}
+              onChange={(next) => {
+                setVideoStyle(next);
+                setError('');
+                if (next === 'motion') setSettings((current) => ({ ...current, tier: motionTier(plan, current.tier) }));
+              }}
+            />
+          )}
+
+          {motionOn && (
+            <CopyMotionPanel
+              plan={plan}
+              tier={motionQuality}
+              onTier={(next) => setSettings((current) => ({ ...current, tier: next }))}
+              orientation={orientation}
+              onOrientation={setOrientation}
+              keepSound={keepSound}
+              onKeepSound={setKeepSound}
+              reference={motionReference}
+              still={motionImage}
+              onPickVideo={(file) => void takeMotionVideo(file)}
+              onClearVideo={() => setMotionReference(null)}
+              onPickImage={(file) => void takeMotionImage(file)}
+              onClearImage={() => setMotionImage(null)}
+              onOpenLibrary={() => setLibraryOpen(true)}
+              lengthMessage={motionLengthNote}
+              showBestNote={bestNote}
+              onBestNote={setBestNote}
+            />
+          )}
+
+          {!(motionOn && plan === 'free') && (
+            <textarea
+              aria-label="Prompt"
+              value={prompt}
+              onChange={(event) => setPrompt(event.target.value)}
+              rows={compact ? 2 : 3}
+              placeholder={motionOn ? 'Optional. Describe a scene or product change.' : mode === 'video' ? 'Describe the motion.' : 'Describe the picture.'}
+              className="mb-2.5 min-h-[64px] w-full resize-none bg-transparent text-[13.5px] leading-snug text-[#f0f0f2] outline-none placeholder:text-[#888888]"
+            />
+          )}
 
           <div className="flex items-center gap-2">
-            {mode === 'video' && (
+            {mode === 'video' && !motionOn && (
               <div className="relative">
                 <button
                   type="button"
@@ -614,7 +813,7 @@ export const AIStudioDock: React.FC<{
           </div>
         </div>
 
-        {characterVideo && (
+        {characterVideo && !motionOn && (
           <CharacterVideoSteps
             frames={savedFrames}
             previewUrl={previewUrl}
@@ -633,7 +832,7 @@ export const AIStudioDock: React.FC<{
 
         {settingsOpen && (
           <div data-testid="studio-settings-sheet" className="mt-2.5 shrink-0 rounded-2xl border border-[#333] bg-[#1A1A1A] px-3 py-3.5">
-            {mode === 'video' && (
+            {mode === 'video' && !motionOn && (
               <>
                 <p className="mb-2 px-0.5 text-[11px] font-semibold text-[#AAAAAA]">Quality</p>
                 <div className="mb-0.5 grid grid-cols-3 gap-2">
@@ -698,7 +897,7 @@ export const AIStudioDock: React.FC<{
               ))}
             </div>
 
-            {mode === 'video' && (
+            {mode === 'video' && !motionOn && (
               <>
                 <SheetLabel>Resolution</SheetLabel>
                 <div className="flex flex-wrap gap-1.5">
@@ -806,6 +1005,10 @@ export const AIStudioDock: React.FC<{
         {storageBlock != null && <div className="mt-2"><StorageFullNotice plan={plan} tone="dark" creditsReturned={storageBlock} /></div>}
         {error && <p data-testid="studio-error" role="alert" className="mt-2 rounded-lg border border-[#6B3A3A] bg-[#2A1A1A] px-3 py-2 text-xs leading-snug text-[#F3C7C7]">{error}</p>}
       </div>
+
+      {libraryOpen && (
+        <AdStudioLibraryDrawer open={libraryOpen} onOpenChange={setLibraryOpen} onUse={useLibraryAsset} />
+      )}
 
       {mode === 'video' && (
         <>

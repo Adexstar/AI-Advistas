@@ -1,6 +1,6 @@
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { creditResetLabel, creditShortfallText, dailyResetLabel } from '@/components/ad-studio/CreateMediaPage';
 
@@ -39,6 +39,13 @@ vi.mock('@/services/billing/invokeGeneration', () => ({
   keepWatching: () => ({ continueWhile: () => true }),
 }));
 
+const readVideoDuration = vi.hoisted(() => vi.fn(async () => 6));
+
+vi.mock('@/lib/adStudio/motion', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/adStudio/motion')>('@/lib/adStudio/motion');
+  return { ...actual, readVideoDuration };
+});
+
 vi.mock('@/lib/adStudio/uploads', async () => {
   const actual = await vi.importActual<typeof import('@/lib/adStudio/uploads')>('@/lib/adStudio/uploads');
   return { ...actual, uploadAttachment };
@@ -46,7 +53,7 @@ vi.mock('@/lib/adStudio/uploads', async () => {
 
 import { AIStudioDock } from './AIStudioDock';
 
-function renderDock(props: { initialCharacterId?: string; initialMode?: 'image' | 'video' } = {}) {
+function renderDock(props: { initialCharacterId?: string; initialMode?: 'image' | 'video'; initialMotion?: boolean } = {}) {
   return render(
     <MemoryRouter>
       <AIStudioDock
@@ -74,6 +81,8 @@ describe('AI Studio dock', () => {
     invokeGeneration.mockReset();
     planState.refresh.mockReset();
     invokeGeneration.mockResolvedValue({ data: { imageUrl: 'https://cdn.example/out.png', images: ['https://cdn.example/out.png'] }, error: null, pending: false });
+    readVideoDuration.mockReset();
+    readVideoDuration.mockResolvedValue(6);
     uploadAttachment.mockReset();
     uploadAttachment.mockImplementation(async (_userId: string, file: File, kind: string) => ({
       id: 'uploaded',
@@ -334,5 +343,48 @@ describe('AI Studio dock', () => {
       duration: 5,
     }), expect.anything());
     expect(JSON.stringify(invokeGeneration.mock.calls[0][1])).not.toMatch(/kling|fal-ai|minimax|veo|endpoint/i);
+  });
+
+  it('locks copy motion on Free and prices a starter clip before upload', async () => {
+    planState.current = 'free';
+    planState.balance = { spentMonth: 0, monthlyAllowance: 100, dailyCap: 40, plan: 'free' };
+    const locked = renderDock({ initialMode: 'video', initialMotion: true });
+    const panel = screen.getByRole('region', { name: 'Copy motion' });
+    expect(screen.getByRole('tab', { name: 'Copy motion' })).toHaveAttribute('aria-selected', 'true');
+    expect(panel).toHaveTextContent('Copy motion starts on Starter.');
+    expect(within(panel).getByRole('link', { name: 'Upgrade' })).toHaveAttribute('href', '/billing');
+    expect(screen.getByTestId('studio-create')).toBeDisabled();
+    locked.unmount();
+
+    planState.current = 'starter';
+    planState.balance = { spentMonth: 0, monthlyAllowance: 500, dailyCap: 150, plan: 'starter' };
+    characterState.list = [{ id: 'char-1', name: 'Mira Sol', kind: 'person', brandLabel: null, portraitUrl: 'https://cdn.example/mira.png' }];
+    renderDock({ initialMode: 'video' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Copy motion' }));
+    expect(screen.getByRole('region', { name: 'Copy motion' })).toHaveTextContent('Starter can copy up to 8 seconds.');
+    readVideoDuration.mockResolvedValueOnce(12);
+    fireEvent.change(screen.getByLabelText('Reference video'), {
+      target: { files: [new File(['clip'], 'long.mp4', { type: 'video/mp4' })] },
+    });
+    expect(await screen.findByTestId('studio-error')).toHaveTextContent('Starter can copy up to 8 seconds.');
+    expect(uploadAttachment).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Character' }), { target: { value: 'char-1' } });
+    readVideoDuration.mockResolvedValueOnce(6);
+    fireEvent.change(screen.getByLabelText('Reference video'), {
+      target: { files: [new File(['clip'], 'move.mp4', { type: 'video/mp4' })] },
+    });
+    expect(await screen.findByTestId('studio-create')).toHaveTextContent('Generate · 60 credits');
+    expect(screen.getByTestId('studio-create')).toBeEnabled();
+    fireEvent.click(screen.getByTestId('studio-create'));
+    expect(invokeGeneration).toHaveBeenCalledWith('generate-ad-video', expect.objectContaining({
+      mode: 'motion',
+      tier: 'better',
+      duration: 6,
+      characterOrientation: 'image',
+      keepOriginalSound: true,
+      characterId: 'char-1',
+      videoPath: 'path',
+    }), expect.anything());
   });
 });

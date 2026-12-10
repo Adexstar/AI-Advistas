@@ -7,7 +7,9 @@ export type LibraryEffect =
   | { kind: 'product'; path: string; name: string }
   | { kind: 'start-frame'; url: string; name: string; addFile: boolean }
   | { kind: 'add-image'; url: string; name: string }
-  | { kind: 'set-video'; url: string; name: string };
+  | { kind: 'set-video'; url: string; name: string }
+  | { kind: 'reference-video'; url: string; path: string; name: string }
+  | { kind: 'character-image'; url: string; path: string; name: string };
 
 export type LibraryUsePlan =
   | { ok: false; title: string; description: string }
@@ -80,6 +82,8 @@ export function planLibraryUse(input: {
   hasApprovedFrame: boolean;
   photoCount: number;
   attachedUrls: string[];
+  /** Copy motion attaches a library video as the reference clip. */
+  copyMotion?: boolean;
 }): LibraryUsePlan {
   const url = libraryAssetUrl(input.asset);
   const kind = libraryAssetKind(input.asset);
@@ -89,6 +93,26 @@ export function planLibraryUse(input: {
   }
   if (input.attachedUrls.includes(url)) {
     return { ok: true, title: 'Already attached', description: name, effect: { kind: 'none' } };
+  }
+
+  if (input.copyMotion) {
+    if (!input.asset.file_path) {
+      return { ok: false, title: 'That file cannot be used here', description: 'It has no preview yet.' };
+    }
+    if (kind === 'video') {
+      return {
+        ok: true,
+        title: 'Added as the reference video',
+        description: name,
+        effect: { kind: 'reference-video', url, path: input.asset.file_path, name },
+      };
+    }
+    return {
+      ok: true,
+      title: 'Added as the character image',
+      description: name,
+      effect: { kind: 'character-image', url, path: input.asset.file_path, name },
+    };
   }
 
   if (input.mode === 'video' && input.characterSelected) {

@@ -4,7 +4,8 @@
 
 export type PlanSlug = 'free' | 'starter' | 'pro';
 export type Tier = 'good' | 'better' | 'best';
-export type VideoMode = 'i2v' | 'v2v' | 'reference';
+export type VideoMode = 'i2v' | 'v2v' | 'reference' | 'motion';
+export type CharacterOrientation = 'image' | 'video';
 export type Resolution = '480p' | '720p';
 export type ImageSpeed = 'turbo' | 'balanced';
 
@@ -45,6 +46,12 @@ export const VIDEO_CREDITS: Record<VideoMode, Record<Tier, Record<Resolution, nu
     better: { '480p': 7, '720p': 13 },
     best: { '480p': 19, '720p': 19 },
   },
+  /** Flat per-second rates. Good is not a Copy motion quality. */
+  motion: {
+    good: { '480p': 10, '720p': 10 },
+    better: { '480p': 10, '720p': 10 },
+    best: { '480p': 22, '720p': 22 },
+  },
 };
 
 export const IMAGE_CREDITS = {
@@ -62,6 +69,11 @@ export const MESSAGES = {
   insufficient: 'Not enough credits.',
   noMedia: 'Add a photo or a video. Text alone cannot generate a video.',
   referenceVideo: 'Reference videos are not available yet.',
+  motionPlan: 'Copy motion is available on Starter.',
+  motionQuality: 'Copy motion uses Better or Best.',
+  motionStyle: 'Choose how the motion should follow the reference.',
+  motionShort: 'That reference video is too short.',
+  motionBody: 'Make sure the reference video clearly shows the person\'s head and upper body — close-up face-only clips can\'t be tracked.',
   tooLong: 'That length is longer than this plan allows.',
   resolution: 'That resolution is not available on this plan.',
   tier: 'That quality is not available on this plan.',
@@ -164,10 +176,30 @@ export function resolutionsFor(plan: PlanSlug): Resolution[] {
 }
 
 export function maxVideoSeconds(plan: PlanSlug, tier: Tier, mode: VideoMode): number {
+  if (mode === 'motion') return maxMotionSeconds(plan, tier, 'video');
   if (!tiersFor(plan).includes(tier)) return 0;
   const planMax = plan === 'free' ? 5 : plan === 'starter' ? (tier === 'good' ? 10 : 8) : (tier === 'best' ? 8 : 12);
   if (mode === 'v2v' && tier === 'good') return Math.min(planMax, 8);
   return planMax;
+}
+
+/**
+ * Copy motion length cap in whole seconds.
+ * Starter is 8s. Pro follows the camera up to 10s, or the full motion up to 30s.
+ * Free and Good are not a Copy motion choice.
+ */
+export function maxMotionSeconds(plan: PlanSlug, tier: Tier, orientation: CharacterOrientation): number {
+  if (plan === 'free' || tier === 'good' || !tiersFor(plan).includes(tier)) return 0;
+  const cap = orientation === 'image' ? 10 : 30;
+  if (plan === 'starter') return Math.min(8, cap);
+  return cap;
+}
+
+/** Nearest whole second. Sub-second clips that round to 0 are not billable. */
+export function roundMotionSeconds(duration: number): number | null {
+  if (!Number.isFinite(duration) || duration <= 0) return null;
+  const rounded = Math.round(duration);
+  return rounded >= 1 ? rounded : null;
 }
 
 export function durationChoices(plan: PlanSlug, tier: Tier, mode: VideoMode): number[] {
@@ -205,6 +237,9 @@ export interface VideoRequest {
   imageCount: number;
   videoCount: number;
   referenceVideoCount: number;
+  /** Set only for Copy motion. Other jobs still choose a mode from the counts. */
+  mode?: VideoMode;
+  characterOrientation?: CharacterOrientation;
 }
 
 const httpPhoto = (value: string | null | undefined) => (
@@ -239,7 +274,41 @@ export function chooseVideoMode(input: Pick<VideoRequest, 'imageCount' | 'videoC
   return { ok: false, code: 'not_allowed', message: MESSAGES.noMedia };
 }
 
+function quoteMotion(input: VideoRequest): QuoteResult {
+  if (input.plan === 'free') return { ok: false, code: 'not_allowed', message: MESSAGES.motionPlan };
+  if (input.tier === 'good') return { ok: false, code: 'not_allowed', message: MESSAGES.motionQuality };
+  if (!tiersFor(input.plan).includes(input.tier)) {
+    return { ok: false, code: 'not_allowed', message: input.tier === 'best' ? 'Best is available on Pro.' : MESSAGES.tier };
+  }
+  const orientation = input.characterOrientation;
+  if (orientation !== 'image' && orientation !== 'video') {
+    return { ok: false, code: 'invalid', message: MESSAGES.motionStyle };
+  }
+  if (input.resolution !== '480p' && input.resolution !== '720p') {
+    return { ok: false, code: 'not_allowed', message: MESSAGES.resolution };
+  }
+  const duration = roundMotionSeconds(input.duration);
+  if (duration == null) return { ok: false, code: 'invalid', message: MESSAGES.motionShort };
+  const max = maxMotionSeconds(input.plan, input.tier, orientation);
+  if (duration > max) return { ok: false, code: 'not_allowed', message: MESSAGES.tooLong };
+  const rate = VIDEO_CREDITS.motion[input.tier][input.resolution];
+  return {
+    ok: true,
+    credits: rate * duration,
+    estimatedCost: 0,
+    endpoint: null,
+    mode: 'motion',
+    tier: input.tier,
+    duration,
+    resolution: input.resolution,
+    width: 0,
+    height: 0,
+    quantity: 1,
+  };
+}
+
 export function quoteVideo(input: VideoRequest): QuoteResult {
+  if (input.mode === 'motion') return quoteMotion(input);
   const mode = chooseVideoMode(input);
   if (typeof mode !== 'string') return mode;
   if (!tiersFor(input.plan).includes(input.tier)) {

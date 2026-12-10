@@ -32,6 +32,8 @@ export function CharacterControls({
   tierLabel,
   showBestNote,
   onBestNote,
+  /** Copy motion only needs the saved character. Still controls stay on the standard video flow. */
+  pickerOnly,
 }: {
   characters: CharacterOption[];
   characterId: string;
@@ -50,6 +52,7 @@ export function CharacterControls({
   tierLabel?: string;
   showBestNote: boolean;
   onBestNote: (open: boolean) => void;
+  pickerOnly?: boolean;
 }) {
   const selected = characters.find((item) => item.id === characterId) ?? null;
   const allowed = tiersFor(plan);
@@ -73,7 +76,7 @@ export function CharacterControls({
         </select>
       </label>
 
-      {selected && (
+      {selected && !pickerOnly && (
         <>
           {tierLabel && <p className="text-[12px] font-medium text-white/70">{tierLabel}</p>}
           <div className="flex flex-wrap gap-1.5" aria-label={tierLabel || 'Character tier'}>

@@ -5,6 +5,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { json } from "./guard.ts";
 import { chargeablePhotos, MEDIA_STORAGE_BYTES, MESSAGES, storageFullGenerationMessage, storageFullNotice, subscriptionPlan, type PlanSlug } from "./lockedPlan.ts";
 import { characterIdOf, prepareCharacterVideo, type CharacterRow } from "./characterVideo.ts";
+import { publicFigureFields } from "./characterGuard.ts";
 import { ownedMediaPath } from "./characterPreflight.ts";
 import { ChargedError, falImageBody, falPollFailure, falRejectedSubmit, falStatusStep, falVideoBody, providerSnippet, queueUrl, readAsset } from "./falRequest.ts";
 import { quoteOf, type BeginOk, type BeginResult } from "./creditLedger.ts";
@@ -123,6 +124,13 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
   });
   const referenceVideos = unique([...httpUrls(body.referenceVideos), ...httpUrls(body.referenceVideoUrls)]);
   const sourceVideo = httpUrls(body.videoUrl)[0] || httpUrls(body.sourceVideo)[0] || httpUrls(body.videos)[0] || "";
+  const motion = kind === "video" && body.mode === "motion";
+  const orientation = body.characterOrientation === "video" || body.character_orientation === "video"
+    ? "video"
+    : body.characterOrientation === "image" || body.character_orientation === "image"
+      ? "image"
+      : "";
+  const keepOriginalSound = body.keepOriginalSound === false || body.keep_original_sound === false ? false : true;
   const images = photos.imageCount >= 2
     ? photos.references
     : photos.first
@@ -135,9 +143,10 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
     tier: typeof body.tier === "string" && body.tier ? body.tier.toLowerCase() : "good",
     resolution: body.resolution === "720p" || body.resolution === "480p" ? body.resolution : (body.resolution ? String(body.resolution) : "480p"),
     duration: body.duration ?? 5,
-    imageCount: sourceVideo || referenceVideos.length ? 0 : photos.imageCount,
-    videoCount: sourceVideo && referenceVideos.length === 0 && photos.imageCount < 2 ? 1 : 0,
-    referenceVideoCount: referenceVideos.length > 0 || (sourceVideo && photos.imageCount >= 2) ? 1 : 0,
+    imageCount: motion ? 1 : (sourceVideo || referenceVideos.length ? 0 : photos.imageCount),
+    videoCount: motion ? 0 : (sourceVideo && referenceVideos.length === 0 && photos.imageCount < 2 ? 1 : 0),
+    referenceVideoCount: motion ? 0 : (referenceVideos.length > 0 || (sourceVideo && photos.imageCount >= 2) ? 1 : 0),
+    ...(motion ? { mode: "motion", characterOrientation: orientation } : {}),
     textInImage,
     speed,
     width: Number(body.width) || 1024,
@@ -148,10 +157,16 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
     prompt,
   };
 
-  if (!pollId && !prompt) return json({ error: MESSAGES.prompt, creditsCharged: 0 }, 400);
+  if (!pollId && !prompt && !motion) return json({ error: MESSAGES.prompt, creditsCharged: 0 }, 400);
 
   let providerPrompt = prompt;
   let providerElements: Array<{ frontalImageUrl: string; referenceImageUrls: string[] }> | undefined;
+  let motionImage = photos.first || httpUrls(body.imageUrl)[0] || "";
+  let motionVideo = sourceVideo;
+  if (motion && !pollId && !((typeof body.characterId === "string" && body.characterId.trim()) || (typeof body.character_id === "string" && body.character_id.trim()))) {
+    const figure = publicFigureFields([prompt]);
+    if (figure) return json({ error: figure, code: "not_allowed", creditsCharged: 0 }, 400);
+  }
   if (kind === "video" && !pollId) {
     const rawCharacterId = typeof body.characterId === "string"
       ? body.characterId.trim()
@@ -173,6 +188,9 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
         if (!prepared.ok) return json(prepared.body, prepared.http);
         providerPrompt = prepared.prompt;
         providerElements = prepared.elements;
+        if (motion && !motionImage.startsWith("http") && prepared.elements[0]?.frontalImageUrl) {
+          motionImage = prepared.elements[0].frontalImageUrl;
+        }
       } catch (error) {
         const message = error instanceof Error ? error.message : MESSAGES.creditsUnavailable;
         const missing = message === "Characters are not available yet.";
@@ -182,6 +200,28 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
           creditsCharged: 0,
         }, 503);
       }
+    }
+  }
+
+  if (motion && !pollId) {
+    const imagePath = typeof body.imagePath === "string" ? body.imagePath : typeof body.characterImagePath === "string" ? body.characterImagePath : "";
+    const videoPath = typeof body.videoPath === "string" ? body.videoPath : typeof body.referenceVideoPath === "string" ? body.referenceVideoPath : "";
+    try {
+      if (imagePath) motionImage = await signCharacterPath(userId, imagePath);
+      if (videoPath) motionVideo = await signCharacterPath(userId, videoPath);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Those photos are not in your library.";
+      return json({ error: message, code: "invalid", creditsCharged: 0 }, 400);
+    }
+    if (!motionImage.startsWith("http") && providerElements?.[0]?.frontalImageUrl) {
+      motionImage = providerElements[0].frontalImageUrl;
+    }
+    if (!motionImage.startsWith("http") || !motionVideo.startsWith("http")) {
+      return json({
+        error: motionVideo.startsWith("http") ? "Add a character image." : "Add a reference video.",
+        code: "not_allowed",
+        creditsCharged: 0,
+      }, 400);
     }
   }
 
@@ -218,7 +258,15 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
       if (!key || !gate.endpoint) throw new ChargedError(MESSAGES.notConfigured, "not_configured");
       const quote = quoteOf(gate);
       const input = kind === "video" && !textInImage
-        ? falVideoBody(quote, { prompt: providerPrompt, images, videoUrl: sourceVideo, speed: request.speed, elements: providerElements })
+        ? falVideoBody(quote, {
+          prompt: providerPrompt,
+          images: motion ? [motionImage] : images,
+          videoUrl: motion ? motionVideo : sourceVideo,
+          speed: request.speed,
+          elements: providerElements,
+          characterOrientation: motion && (orientation === "video" || orientation === "image") ? orientation : undefined,
+          keepOriginalSound: motion ? keepOriginalSound : undefined,
+        })
         : falImageBody(quote, { prompt, images, speed: request.speed === "balanced" ? "balanced" : "turbo" });
       let response: Response;
       try {

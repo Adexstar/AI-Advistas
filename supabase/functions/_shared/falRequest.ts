@@ -1,16 +1,25 @@
 // Builds the fal request body for a quote. Resolution and sound are set
 // explicitly. Reference videos are never included.
 
-import type { Quote } from './lockedPlan.ts';
+import { MESSAGES, type Quote } from './lockedPlan.ts';
 
 export interface FalJobInput {
   prompt: string;
   images: string[];
   videoUrl?: string;
   speed?: 'turbo' | 'balanced';
-  /** Character identity for Best image and reference routes. Ignored on every other route. */
+  /** Character identity for Best image and reference routes, and Best Copy motion when orientation is video. */
   elements?: Array<{ frontalImageUrl: string; referenceImageUrls: string[] }>;
+  /** Copy motion only. Image follows the camera. Video matches the full body motion. */
+  characterOrientation?: 'image' | 'video';
+  /** Copy motion only. Defaults to keeping the reference audio. */
+  keepOriginalSound?: boolean;
 }
+
+/** Best Copy motion can carry a face element. The standard route cannot. */
+const MOTION_ELEMENT_ENDPOINT = 'fal-ai/kling-video/v3/pro/motion-control';
+
+export const MOTION_BODY_MESSAGE = MESSAGES.motionBody;
 
 /** Extra angles sent with one character element. The frontal portrait is separate. */
 const ELEMENT_REFERENCE_LIMIT = 3;
@@ -21,7 +30,9 @@ const ELEMENT_ENDPOINTS = new Set([
 ]);
 
 function characterElements(endpoint: string, job: FalJobInput): Array<{ frontal_image_url: string; reference_image_urls: string[] }> | undefined {
-  if (!ELEMENT_ENDPOINTS.has(endpoint)) return undefined;
+  if (endpoint.includes('motion-control')) {
+    if (endpoint !== MOTION_ELEMENT_ENDPOINT || job.characterOrientation !== 'video') return undefined;
+  } else if (!ELEMENT_ENDPOINTS.has(endpoint)) return undefined;
   const elements = (job.elements ?? []).flatMap((item) => {
     const frontal = item.frontalImageUrl;
     if (!frontal.startsWith('http')) return [];
@@ -55,6 +66,24 @@ export function falVideoBody(quote: Quote, job: FalJobInput): Record<string, unk
   const images = (job.images || []).filter((url) => url.startsWith('http')).slice(0, 4);
   const resolution = quote.resolution === '720p' ? '720p' : '480p';
   const duration = quote.duration ?? 5;
+
+  if (endpoint.includes('motion-control')) {
+    const image = images[0];
+    if (!image) throw new Error('Add a photo or a video. Text alone cannot generate a video.');
+    if (!job.videoUrl || !job.videoUrl.startsWith('http')) throw new Error('Add a photo or a video. Text alone cannot generate a video.');
+    const orientation = job.characterOrientation === 'video' ? 'video' : 'image';
+    const motionElements = characterElements(endpoint, { ...job, characterOrientation: orientation });
+    const motionPrompt = motionElements ? withElementMention(prompt) : prompt;
+    const body: Record<string, unknown> = {
+      image_url: image,
+      video_url: job.videoUrl,
+      character_orientation: orientation,
+      keep_original_sound: job.keepOriginalSound !== false,
+    };
+    if (motionPrompt.trim()) body.prompt = motionPrompt;
+    if (motionElements) body.elements = motionElements;
+    return body;
+  }
 
   if (endpoint === 'minimax/h3-max-turbo/image-to-video' || endpoint === 'minimax/h3-max/image-to-video') {
     return {
@@ -244,11 +273,27 @@ export async function falRejectedSubmit(response: { status: number; text: () => 
   } catch {
     body = '';
   }
+  if (motionBodyNotDetected(response.status, body)) {
+    return { message: MOTION_BODY_MESSAGE, errorCode: httpErrorCode(response.status) };
+  }
   const snippet = providerSnippet(body, prompt);
   const message = snippet
     ? `Generation failed (${response.status}): ${snippet}`
     : `Generation failed (${response.status})`;
   return { message, errorCode: httpErrorCode(response.status) };
+}
+
+/** A 422 that says the reference clip has no trackable body. Other 422s stay generic. */
+export function motionBodyNotDetected(status: number, body: string): boolean {
+  if (status !== 422) return false;
+  const text = body.toLowerCase();
+  return text.includes('body not detected')
+    || text.includes('body_not_detected')
+    || text.includes('body-not-detected')
+    || text.includes('no body detected')
+    || text.includes('unable to detect the body')
+    || text.includes('failed to detect the body')
+    || text.includes('could not detect the body');
 }
 
 /** Terminal status polls become a failed provider result. Pending and completed return null. */
