@@ -25,11 +25,16 @@ import { useCharacters } from '@/hooks/useCharacters';
 import { useMediaAssets, type MediaAsset } from '@/hooks/useMediaLibrary';
 import { AdStudioLibraryDrawer } from '@/components/ad-studio/AdStudioLibraryDrawer';
 import { CopyMotionPanel, VideoStyleToggle } from '@/components/ad-studio/CopyMotionPanel';
+import { TalkingPanel } from '@/components/ad-studio/TalkingPanel';
 import { planLibraryUse, studioLibraryCount } from '@/components/ad-studio/libraryAssets';
 import {
   canSendMotion, motionLengthMessage, motionSizeProblem, motionTier, motionVideoRequest, quoteMotionClip, readVideoDuration, secondsFromLibraryAsset,
   type MotionClip, type MotionStill, type VideoStyle,
 } from '@/lib/adStudio/motion';
+import {
+  DEFAULT_STOCK_VOICE, canSendTalking, quoteTalking, readAudioDuration, talkingAudioFileProblem, talkingLengthMessage, talkingScriptMessage, talkingTier, talkingVideoRequest,
+  type TalkingClip, type TalkingSource, type TalkingStill,
+} from '@/lib/adStudio/talking';
 import { CharacterControls } from '@/components/characters/CharacterControls';
 import { CharacterVideoSteps } from '@/components/characters/CharacterVideoSteps';
 import { useCharacterFrames } from '@/hooks/useCharacterFrames';
@@ -49,6 +54,7 @@ interface Props {
   initialCharacterId?: string | null;
   initialMode?: MediaMode;
   initialMotion?: boolean;
+  initialTalking?: boolean;
 }
 
 interface LocalFile {
@@ -169,27 +175,34 @@ export function creditMeter(balance: {
   };
 }
 
-export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialCharacterId, initialMode = 'image', initialMotion = false }) => {
+export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialCharacterId, initialMode = 'image', initialMotion = false, initialTalking = false }) => {
   const { currentPlan, creditBalance, refresh } = usePlan();
   const plan = planSlug(currentPlan, true);
   const providers = useProviders();
   const saved = useQuery({ queryKey: stylesKey(userId), enabled: !!userId, queryFn: () => StyleStore.list(userId) });
   const styles = [...ADVISTA_STYLES, ...(saved.data ?? [])];
 
-  const [mode, setMode] = useState<MediaMode>(initialMode === 'video' || initialMotion ? 'video' : 'image');
-  const [videoStyle, setVideoStyle] = useState<VideoStyle>(initialMotion ? 'motion' : 'standard');
+  const [mode, setMode] = useState<MediaMode>(initialMode === 'video' || initialMotion || initialTalking ? 'video' : 'image');
+  const [videoStyle, setVideoStyle] = useState<VideoStyle>(initialTalking ? 'talking' : initialMotion ? 'motion' : 'standard');
   const [orientation, setOrientation] = useState<CharacterOrientation>('image');
   const [keepSound, setKeepSound] = useState(true);
   const [motionReference, setMotionReference] = useState<MotionClip | null>(null);
   const [motionImage, setMotionImage] = useState<MotionStill | null>(null);
   const [motionUploading, setMotionUploading] = useState(false);
+  const [talkingSource, setTalkingSource] = useState<TalkingSource>('script');
+  const [talkingScript, setTalkingScript] = useState('');
+  const [talkingVoice, setTalkingVoice] = useState(DEFAULT_STOCK_VOICE);
+  const [talkingAudio, setTalkingAudio] = useState<TalkingClip | null>(null);
+  const [talkingPortrait, setTalkingPortrait] = useState<TalkingStill | null>(null);
+  const [talkingConsent, setTalkingConsent] = useState(false);
+  const [talkingNote, setTalkingNote] = useState('');
   const [imagePrompt, setImagePrompt] = useState('');
   const [videoPrompt, setVideoPrompt] = useState('');
   const [styleId, setStyleId] = useState<string | null>(null);
   const [count, setCount] = useState<(typeof IMAGE_COUNT)[number]>(1);
   const [imageRatio, setImageRatio] = useState<ImageRatio>('4:5');
   const [videoRatio, setVideoRatio] = useState<VideoRatio>('9:16');
-  const [tier, setTier] = useState<Tier>(initialMotion ? 'better' : 'good');
+  const [tier, setTier] = useState<Tier>(initialMotion || initialTalking ? 'better' : 'good');
   const [resolution, setResolution] = useState<Resolution>('480p');
   const [duration, setDuration] = useState(5);
   const [files, setFiles] = useState<LocalFile[]>([]);
@@ -226,8 +239,10 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
   const uploading = files.some((file) => file.uploading);
   const selectedCharacter = (savedCharacters.data ?? []).find((item) => item.id === characterId) ?? null;
   const motionOn = mode === 'video' && videoStyle === 'motion';
+  const talkingOn = mode === 'video' && videoStyle === 'talking';
   const motionQuality = motionTier(plan, tier);
-  const characterVideo = mode === 'video' && !!selectedCharacter && !motionOn;
+  const talkingQuality = talkingTier(plan, tier);
+  const characterVideo = mode === 'video' && !!selectedCharacter && !motionOn && !talkingOn;
   const savedFrames = useCharacterFrames(mode === 'video' && selectedCharacter ? selectedCharacter : null);
   const hold = characterVideo
     ? characterClipHold(approvedFrame?.url ?? null, photos.map((file) => file.url))
@@ -237,6 +252,20 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
   const videoQuote = quoteCreateVideo(plan, tier, resolution, duration, hold);
   const motionQuote = quoteMotionClip(plan, motionQuality, orientation, motionReference?.seconds ?? 0);
   const motionLengthNote = motionReference ? motionLengthMessage(plan, motionQuality, orientation, motionReference.seconds) : null;
+  const talkingScriptNote = talkingOn && talkingSource === 'script' ? talkingScriptMessage(plan, talkingScript) : null;
+  const talkingAudioNote = talkingOn && talkingSource === 'audio' && talkingAudio
+    ? talkingLengthMessage(plan, talkingQuality, talkingAudio.seconds)
+    : null;
+  const talkingLengthNote = talkingScriptNote || talkingAudioNote;
+  const talkingQuote = quoteTalking(
+    plan,
+    talkingQuality,
+    talkingSource === 'audio' ? (talkingAudio?.seconds ?? 0) : 0,
+    talkingSource === 'script' ? talkingScript : '',
+  );
+  const talkingCredits = talkingQuote.ok && !talkingLengthNote ? talkingQuote.credits : null;
+  const talkingConsentOk = !!selectedCharacter || talkingConsent;
+  const talkingPortraitReady = !!selectedCharacter || !!talkingPortrait;
   const stillSize = pixelsFor(mode === 'video' ? videoRatio : imageRatio);
   const stillQuote = selectedCharacter
     ? quoteCharacterImage({
@@ -248,7 +277,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
     })
     : null;
   const characterQuote = mode === 'image' ? stillQuote : null;
-  const quote = mode === 'image' ? (characterQuote ?? imageQuote) : motionOn ? motionQuote : videoQuote;
+  const quote = mode === 'image' ? (characterQuote ?? imageQuote) : talkingOn ? talkingQuote : motionOn ? motionQuote : videoQuote;
   const falReady = providers.data?.known ? providers.data.raw.fal === true : null;
   const prompt = mode === 'image' ? imagePrompt : videoPrompt;
   const meter = creditMeter(creditBalance);
@@ -258,7 +287,19 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
     ? creditShortfallText({ remainingMonth: meter.remainingMonth, remainingDay: meter.remainingDay, dailyCap: meter.dailyCap })
     : '';
   const frameReady = !characterVideo || !!approvedFrame?.url.startsWith('http');
-  const ready = motionOn
+  const ready = talkingOn
+    ? canSendTalking({
+      plan,
+      busy,
+      uploading: uploading || motionUploading || productBusy,
+      hasPortrait: talkingPortraitReady,
+      consentOk: talkingConsentOk,
+      quoteOk: talkingQuote.ok,
+      lengthOk: !talkingLengthNote,
+      falReady,
+      overBudget,
+    })
+    : motionOn
     ? canSendMotion({
       plan,
       busy,
@@ -283,7 +324,9 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
   const stillOver = stillCredits != null && meter !== null && !creditsFit(stillCredits, meter.remainingMonth, meter.remainingDay);
   const videoButton = busy
     ? 'Generate'
-    : motionOn
+    : talkingOn
+      ? actionCreditsLabel('Generate', talkingCredits)
+      : motionOn
       ? actionCreditsLabel('Generate', motionQuote.ok && !motionLengthNote ? motionQuote.credits : null)
       : characterVideo
         ? actionCreditsLabel('Generate', quote.ok ? quote.credits : null)
@@ -396,6 +439,28 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
         name: 'generate-character',
         scope: scopeKey,
       });
+      return;
+    }
+    if (talkingOn) {
+      const scope = `${VIDEO_SCOPE}:talking${selectedCharacter ? `:${selectedCharacter.id}` : ''}`;
+      const existing = rememberedJob(scope);
+      if (existing) {
+        void run(mode, { requestId: existing });
+        return;
+      }
+      const attempt = generationAttempt(scope);
+      const body = talkingVideoRequest({
+        tier: talkingQuality,
+        note: talkingNote,
+        characterId: selectedCharacter?.id,
+        image: selectedCharacter ? null : talkingPortrait,
+        portraitConsent: talkingConsentOk,
+        source: talkingSource,
+        script: talkingScript,
+        voiceId: talkingVoice,
+        audio: talkingAudio,
+      });
+      void run(mode, { ...body, idempotencyKey: attempt.idempotencyKey, scopeKey: attempt.scopeKey });
       return;
     }
     if (motionOn) {
@@ -679,6 +744,66 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
     }
   };
 
+  const takeTalkingAudio = async (file: File) => {
+    const problem = talkingAudioFileProblem(file);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    let raw = 0;
+    try {
+      raw = await readAudioDuration(file);
+    } catch (failure) {
+      setError(messageOf(failure, 'Could not read the audio length.'));
+      return;
+    }
+    const length = talkingLengthMessage(plan, talkingQuality, raw);
+    const seconds = roundMotionSeconds(raw);
+    if (length || seconds == null) {
+      setError(length || 'Could not read the audio length.');
+      return;
+    }
+    setMotionUploading(true);
+    setError('');
+    try {
+      const attached = await uploadAttachment(userId, file, 'audio', plan);
+      if (!mounted.current) return;
+      setTalkingAudio({ name: file.name, url: attached.url, path: attached.path, seconds, bytes: file.size });
+    } catch (failure) {
+      if (!mounted.current) return;
+      const message = messageOf(failure, 'Try again.');
+      if (isStorageFullMessage(message)) {
+        setStorageBlock(0);
+        setError('');
+      } else {
+        setError(message);
+      }
+    } finally {
+      if (mounted.current) setMotionUploading(false);
+    }
+  };
+
+  const takeTalkingPortrait = async (file: File) => {
+    const problem = checkFile(file, 'image');
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    setMotionUploading(true);
+    setError('');
+    try {
+      const attached = await uploadAttachment(userId, file, 'image', plan);
+      if (!mounted.current) return;
+      setCharacterId('');
+      setTalkingPortrait({ name: file.name, url: attached.url, path: attached.path });
+    } catch (failure) {
+      if (!mounted.current) return;
+      setError(messageOf(failure, 'Try again.'));
+    } finally {
+      if (mounted.current) setMotionUploading(false);
+    }
+  };
+
   const takeMotionImage = async (file: File) => {
     const problem = checkFile(file, 'image');
     if (problem) {
@@ -701,7 +826,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
 
   const uploadOnly = uploading && !hold.videoUrl && hold.photos.imageCount === 0;
   const denied = quoteError(quote);
-  const note = uploadOnly || motionOn ? (falReady === false ? MESSAGES.notConfigured : '') : denied || (falReady === false ? MESSAGES.notConfigured : '');
+  const note = uploadOnly || motionOn || talkingOn ? (falReady === false ? MESSAGES.notConfigured : '') : denied || (falReady === false ? MESSAGES.notConfigured : '');
   const tierName = tier.charAt(0).toUpperCase() + tier.slice(1);
 
   return (
@@ -765,6 +890,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
               setSheet(null);
               setError('');
               if (next === 'motion') setTier((current) => motionTier(plan, current));
+              if (next === 'talking') setTier((current) => talkingTier(plan, current));
             }}
           />
         )}
@@ -779,7 +905,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
           />
         ) : (
           <>
-            {mode === 'video' && !motionOn && (
+            {mode === 'video' && !motionOn && !talkingOn && (
               <div className="relative mt-5">
                 <label className="mb-2 block text-[14px] font-semibold text-white/90">Quality</label>
                 <button
@@ -850,7 +976,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
               </div>
             )}
 
-            {mode === 'video' && !(motionOn && plan === 'free') && (
+            {mode === 'video' && !((motionOn || talkingOn) && plan === 'free') && (
               <div className="mt-4">
                 <CharacterControls
                   characters={(savedCharacters.data ?? []).map((item) => ({
@@ -874,7 +1000,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
                   tierLabel={selectedCharacter && !motionOn ? 'Preview quality' : undefined}
                   showBestNote={characterBestNote}
                   onBestNote={setCharacterBestNote}
-                  pickerOnly={motionOn}
+                  pickerOnly={motionOn || talkingOn}
                 />
               </div>
             )}
@@ -903,7 +1029,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
               />
             )}
 
-            {!(motionOn && plan === 'free') && <div className="relative mt-4 flex flex-col rounded-2xl border border-white/10 bg-[#15151e]/90 px-4 pb-3 pt-4 transition focus-within:border-[#8b5cf6]/50">
+            {!(motionOn && plan === 'free') && !talkingOn && <div className="relative mt-4 flex flex-col rounded-2xl border border-white/10 bg-[#15151e]/90 px-4 pb-3 pt-4 transition focus-within:border-[#8b5cf6]/50">
               {prompt.length > 0 && (
                 <button
                   type="button"
@@ -1107,6 +1233,34 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
               </div>
             )}
 
+            {talkingOn && (
+              <TalkingPanel
+                plan={plan}
+                tier={talkingQuality}
+                onTier={setTier}
+                source={talkingSource}
+                onSource={setTalkingSource}
+                script={talkingScript}
+                onScript={setTalkingScript}
+                voiceId={talkingVoice}
+                onVoice={setTalkingVoice}
+                audio={talkingAudio}
+                onPickAudio={(file) => void takeTalkingAudio(file)}
+                onClearAudio={() => setTalkingAudio(null)}
+                note={talkingNote}
+                onNote={setTalkingNote}
+                characterName={selectedCharacter?.name ?? ''}
+                still={talkingPortrait}
+                onPickPortrait={(file) => void takeTalkingPortrait(file)}
+                onClearPortrait={() => setTalkingPortrait(null)}
+                consent={talkingConsent}
+                onConsent={setTalkingConsent}
+                lengthMessage={talkingLengthNote}
+                showBestNote={bestNote}
+                onBestNote={setBestNote}
+              />
+            )}
+
             {motionOn && (
               <CopyMotionPanel
                 plan={plan}
@@ -1142,7 +1296,7 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
               />
             )}
 
-            {mode === 'video' && !motionOn && (
+            {mode === 'video' && !motionOn && !talkingOn && (
               <section className="mt-5" aria-label="References">
                 <h2 className="text-[13px] font-semibold text-white/90">References</h2>
                 {photos.length === 0 && !clip ? (

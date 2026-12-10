@@ -40,10 +40,16 @@ vi.mock('@/services/billing/invokeGeneration', () => ({
 }));
 
 const readVideoDuration = vi.hoisted(() => vi.fn(async () => 6));
+const readAudioDuration = vi.hoisted(() => vi.fn(async () => 10));
 
 vi.mock('@/lib/adStudio/motion', async () => {
   const actual = await vi.importActual<typeof import('@/lib/adStudio/motion')>('@/lib/adStudio/motion');
   return { ...actual, readVideoDuration };
+});
+
+vi.mock('@/lib/adStudio/talking', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/adStudio/talking')>('@/lib/adStudio/talking');
+  return { ...actual, readAudioDuration };
 });
 
 vi.mock('@/lib/adStudio/uploads', async () => {
@@ -53,7 +59,7 @@ vi.mock('@/lib/adStudio/uploads', async () => {
 
 import { AIStudioDock } from './AIStudioDock';
 
-function renderDock(props: { initialCharacterId?: string; initialMode?: 'image' | 'video'; initialMotion?: boolean } = {}) {
+function renderDock(props: { initialCharacterId?: string; initialMode?: 'image' | 'video'; initialMotion?: boolean; initialTalking?: boolean } = {}) {
   return render(
     <MemoryRouter>
       <AIStudioDock
@@ -385,6 +391,41 @@ describe('AI Studio dock', () => {
       keepOriginalSound: true,
       characterId: 'char-1',
       videoPath: 'path',
+    }), expect.anything());
+  });
+
+  it('locks talking on Free and prices a starter script', async () => {
+    planState.current = 'free';
+    planState.balance = { spentMonth: 0, monthlyAllowance: 100, dailyCap: 40, plan: 'free' };
+    const locked = renderDock({ initialMode: 'video', initialTalking: true });
+    const panel = screen.getByRole('region', { name: 'Talking' });
+    expect(screen.getByRole('tab', { name: 'Talking' })).toHaveAttribute('aria-selected', 'true');
+    expect(panel).toHaveTextContent('Talking UGC videos start on Starter.');
+    expect(within(panel).getByRole('link', { name: 'Upgrade' })).toHaveAttribute('href', '/billing');
+    expect(screen.getByTestId('studio-create')).toBeDisabled();
+    expect(panel.textContent).not.toMatch(/kokoro|kling|fal-ai|avatar/i);
+    locked.unmount();
+
+    planState.current = 'starter';
+    planState.balance = { spentMonth: 0, monthlyAllowance: 500, dailyCap: 150, plan: 'starter' };
+    characterState.list = [{ id: 'char-1', name: 'Mira Sol', kind: 'person', brandLabel: null, portraitUrl: 'https://cdn.example/mira.png' }];
+    renderDock({ initialMode: 'video' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Talking' }));
+    expect(screen.getByRole('region', { name: 'Talking' })).toHaveTextContent('Starter talking videos can run up to 15 seconds.');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Character' }), { target: { value: 'char-1' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'Upload audio' }));
+    expect(screen.queryByRole('textbox', { name: 'Script' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Write script' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Script' }), { target: { value: 'a'.repeat(30) } });
+    expect(screen.getByTestId('studio-create')).toHaveTextContent('Generate · 16 credits');
+    expect(screen.getByTestId('studio-create')).toBeEnabled();
+    fireEvent.click(screen.getByTestId('studio-create'));
+    expect(invokeGeneration).toHaveBeenCalledWith('generate-ad-video', expect.objectContaining({
+      mode: 'talking',
+      tier: 'better',
+      duration: 2,
+      voiceId: 'warm-female',
+      characterId: 'char-1',
     }), expect.anything());
   });
 });

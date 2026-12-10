@@ -28,6 +28,7 @@ describe('Characters tab', () => {
     expect(screen.getByRole('link', { name: 'Create photo with character' })).toHaveAttribute('href', '/visual-editor?preset=instagramSquare&studio=1&character=char-1');
     expect(screen.getByRole('link', { name: 'Video with character' })).toHaveAttribute('href', '/visual-editor?preset=instagramSquare&studio=1&mode=video&character=char-1');
     expect(screen.getByRole('link', { name: 'Copy motion' })).toHaveAttribute('href', '/ad-studio?create=1&mode=video&motion=1&character=char-1');
+    expect(screen.getByRole('link', { name: 'Make it talk' })).toHaveAttribute('href', '/ad-studio?create=1&mode=video&talking=1&character=char-1');
     fireEvent.click(screen.getByRole('button', { name: 'Archive Mira Sol' }));
     expect(onArchive).toHaveBeenCalledWith('char-1');
   });

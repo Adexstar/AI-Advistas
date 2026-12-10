@@ -7,7 +7,7 @@ import {
   type CharacterOrientation, type PlanSlug, type Tier,
 } from '@/services/billing/lockedPlan';
 
-export type VideoStyle = 'standard' | 'motion';
+export type VideoStyle = 'standard' | 'motion' | 'talking';
 
 export const MOTION_TIP = 'The person\'s head and upper body must be visible in the reference video.';
 export const MOTION_DISCLOSURE = 'Realistic people in these videos are AI-generated.';

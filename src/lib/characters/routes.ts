@@ -19,6 +19,17 @@ export function characterVideoUrl(characterId: string): string {
   return `/visual-editor?${params.toString()}`;
 }
 
+/** Opens Create in Video → Talking with this character selected. */
+export function characterTalkingUrl(characterId: string): string {
+  const params = new URLSearchParams({
+    create: '1',
+    mode: 'video',
+    talking: '1',
+    character: characterId,
+  });
+  return `/ad-studio?${params.toString()}`;
+}
+
 /** Opens Create in Video → Copy motion with this character selected. */
 export function characterMotionUrl(characterId: string): string {
   const params = new URLSearchParams({

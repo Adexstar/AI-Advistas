@@ -12,6 +12,7 @@ import { CharacterControls } from '@/components/characters/CharacterControls';
 import { CharacterVideoSteps } from '@/components/characters/CharacterVideoSteps';
 import { AdStudioLibraryDrawer } from '@/components/ad-studio/AdStudioLibraryDrawer';
 import { CopyMotionPanel, VideoStyleToggle } from '@/components/ad-studio/CopyMotionPanel';
+import { TalkingPanel } from '@/components/ad-studio/TalkingPanel';
 import { planLibraryUse } from '@/components/ad-studio/libraryAssets';
 import type { MediaAsset } from '@/hooks/useMediaLibrary';
 import { useCharacters } from '@/hooks/useCharacters';
@@ -22,6 +23,10 @@ import {
   canSendMotion, motionLengthMessage, motionSizeProblem, motionTier, motionVideoRequest, quoteMotionClip, readVideoDuration, secondsFromLibraryAsset,
   type MotionClip, type MotionStill, type VideoStyle,
 } from '@/lib/adStudio/motion';
+import {
+  DEFAULT_STOCK_VOICE, canSendTalking, quoteTalking, readAudioDuration, talkingAudioFileProblem, talkingLengthMessage, talkingScriptMessage, talkingTier, talkingVideoRequest,
+  type TalkingClip, type TalkingSource, type TalkingStill,
+} from '@/lib/adStudio/talking';
 import type { UgcLook } from '@/lib/characters/looks';
 import { pixelsFor } from '@/lib/adStudio/createMedia';
 import { quoteCharacterImage } from '@/services/billing/lockedPlan';
@@ -57,6 +62,7 @@ export const AIStudioDock: React.FC<{
   initialCharacterId?: string | null;
   initialMode?: StudioMode;
   initialMotion?: boolean;
+  initialTalking?: boolean;
   onAddImage: (url: string) => void;
   onAddVideo: (url: string) => void;
   onClose?: () => void;
@@ -70,6 +76,7 @@ export const AIStudioDock: React.FC<{
   initialCharacterId,
   initialMode,
   initialMotion = false,
+  initialTalking = false,
   onAddImage,
   onAddVideo,
   onClose,
@@ -78,13 +85,20 @@ export const AIStudioDock: React.FC<{
   const { currentPlan, creditBalance, refresh } = usePlan();
   const plan = planSlug(currentPlan, true);
   const providers = useProviders();
-  const [mode, setMode] = useState<StudioMode>(initialMotion ? 'video' : 'image');
-  const [videoStyle, setVideoStyle] = useState<VideoStyle>(initialMotion ? 'motion' : 'standard');
+  const [mode, setMode] = useState<StudioMode>(initialMotion || initialTalking ? 'video' : 'image');
+  const [videoStyle, setVideoStyle] = useState<VideoStyle>(initialTalking ? 'talking' : initialMotion ? 'motion' : 'standard');
   const [orientation, setOrientation] = useState<CharacterOrientation>('image');
   const [keepSound, setKeepSound] = useState(true);
   const [motionReference, setMotionReference] = useState<MotionClip | null>(null);
   const [motionImage, setMotionImage] = useState<MotionStill | null>(null);
   const [motionUploading, setMotionUploading] = useState(false);
+  const [talkingSource, setTalkingSource] = useState<TalkingSource>('script');
+  const [talkingScript, setTalkingScript] = useState('');
+  const [talkingVoice, setTalkingVoice] = useState(DEFAULT_STOCK_VOICE);
+  const [talkingAudio, setTalkingAudio] = useState<TalkingClip | null>(null);
+  const [talkingPortrait, setTalkingPortrait] = useState<TalkingStill | null>(null);
+  const [talkingConsent, setTalkingConsent] = useState(false);
+  const [talkingNote, setTalkingNote] = useState('');
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [prompt, setPrompt] = useState('');
   const [aspect, setAspect] = useState<ComposerAspect>(() => composerAspect(canvasWidth, canvasHeight));
@@ -131,13 +145,16 @@ export const AIStudioDock: React.FC<{
       }
     } catch { /* a bad draft should not block the panel */ }
     if (initialCharacterId) setCharacterId(initialCharacterId);
-    if (initialMotion || initialMode === 'video') setMode('video');
+    if (initialMotion || initialTalking || initialMode === 'video') setMode('video');
     else if (initialCharacterId) setMode('image');
-    if (initialMotion) {
+    if (initialTalking) {
+      setVideoStyle('talking');
+      setSettings((current) => ({ ...current, tier: 'better' }));
+    } else if (initialMotion) {
       setVideoStyle('motion');
       setSettings((current) => ({ ...current, tier: 'better' }));
     }
-  }, [initialCharacterId, initialMode, initialMotion]);
+  }, [initialCharacterId, initialMode, initialMotion, initialTalking]);
 
   useEffect(() => {
     setApprovedFrame(null);
@@ -150,8 +167,10 @@ export const AIStudioDock: React.FC<{
   const legal = legalVideoSettings(plan, { ...settings, tier: settledTier }, kind === 'mixed' ? 'video' : kind);
   const selectedCharacter = (savedCharacters.data ?? []).find((item) => item.id === characterId) ?? null;
   const motionOn = mode === 'video' && videoStyle === 'motion';
+  const talkingOn = mode === 'video' && videoStyle === 'talking';
   const motionQuality = motionTier(plan, settings.tier);
-  const characterVideo = mode === 'video' && !!selectedCharacter && !motionOn;
+  const talkingQuality = talkingTier(plan, settings.tier);
+  const characterVideo = mode === 'video' && !!selectedCharacter && !motionOn && !talkingOn;
   const savedFrames = useCharacterFrames(mode === 'video' && selectedCharacter ? selectedCharacter : null);
   const framePhotos = approvedFrame ? framesForVideo(approvedFrame.url, hold.photos) : [];
   const studioQuote = quoteStudio({
@@ -175,10 +194,25 @@ export const AIStudioDock: React.FC<{
   const characterQuote = mode === 'image' ? stillQuote : null;
   const motionQuote = quoteMotionClip(plan, motionQuality, orientation, motionReference?.seconds ?? 0);
   const motionLengthNote = motionReference ? motionLengthMessage(plan, motionQuality, orientation, motionReference.seconds) : null;
-  const quote = motionOn ? motionQuote : (characterQuote ?? studioQuote);
+  const talkingScriptNote = talkingOn && talkingSource === 'script' ? talkingScriptMessage(plan, talkingScript) : null;
+  const talkingAudioNote = talkingOn && talkingSource === 'audio' && talkingAudio
+    ? talkingLengthMessage(plan, talkingQuality, talkingAudio.seconds)
+    : null;
+  const talkingLengthNote = talkingScriptNote || talkingAudioNote;
+  const talkingQuote = quoteTalking(
+    plan,
+    talkingQuality,
+    talkingSource === 'audio' ? (talkingAudio?.seconds ?? 0) : 0,
+    talkingSource === 'script' ? talkingScript : '',
+  );
+  const quote = talkingOn ? talkingQuote : motionOn ? motionQuote : (characterQuote ?? studioQuote);
   const falReady = providers.data?.known ? providers.data.raw.fal === true : null;
   const meter = creditMeter(creditBalance);
-  const credits = motionOn ? (motionQuote.ok && !motionLengthNote ? motionQuote.credits : null) : quoteCredits(quote);
+  const credits = talkingOn
+    ? (talkingQuote.ok && !talkingLengthNote ? talkingQuote.credits : null)
+    : motionOn
+      ? (motionQuote.ok && !motionLengthNote ? motionQuote.credits : null)
+      : quoteCredits(quote);
   const overBudget = credits != null && meter !== null && !creditsFit(credits, meter.remainingMonth, meter.remainingDay);
   const dailyLine = meter ? dailyCreditsText(meter.remainingDay, meter.dailyCap) : '';
   const shortfall = overBudget && meter
@@ -189,7 +223,19 @@ export const AIStudioDock: React.FC<{
     : hold.photos.length > 0 || Boolean(hold.videoUrl);
   const stillCredits = stillQuote?.ok ? stillQuote.credits : null;
   const stillOver = stillCredits != null && meter !== null && !creditsFit(stillCredits, meter.remainingMonth, meter.remainingDay);
-  const ready = motionOn
+  const ready = talkingOn
+    ? canSendTalking({
+      plan,
+      busy: busy || previewBusy,
+      uploading: hold.uploading || productBusy || motionUploading,
+      hasPortrait: !!selectedCharacter || !!talkingPortrait,
+      consentOk: !!selectedCharacter || talkingConsent,
+      quoteOk: talkingQuote.ok,
+      lengthOk: !talkingLengthNote,
+      falReady,
+      overBudget,
+    })
+    : motionOn
     ? canSendMotion({
       plan,
       busy: busy || previewBusy,
@@ -217,8 +263,8 @@ export const AIStudioDock: React.FC<{
     allowance: meter?.allowance ?? null,
     uses: credits,
   });
-  const showVideoHint = mode === 'video' && !motionOn && !hasReference && !hold.uploading && !selectedCharacter;
-  const quoteMessage = motionOn ? '' : quoteMessageOf(quote, showVideoHint);
+  const showVideoHint = mode === 'video' && !motionOn && !talkingOn && !hasReference && !hold.uploading && !selectedCharacter;
+  const quoteMessage = motionOn || talkingOn ? '' : quoteMessageOf(quote, showVideoHint);
 
   const resolutions = useMemo(() => resolutionChoices(plan, legal.tier), [plan, legal.tier]);
 
@@ -276,6 +322,65 @@ export const AIStudioDock: React.FC<{
       const attached = await uploadAttachment(user.id, file, 'video', plan);
       if (!mounted.current) return;
       setMotionReference({ name: file.name, url: attached.url, path: attached.path, seconds });
+    } catch (failure) {
+      if (!mounted.current) return;
+      setError(failure instanceof Error ? failure.message : 'Try again.');
+    } finally {
+      if (mounted.current) setMotionUploading(false);
+    }
+  };
+
+  const takeTalkingAudio = async (file: File) => {
+    if (!user?.id) {
+      toast({ title: 'Sign in to add a file', variant: 'destructive' });
+      return;
+    }
+    const problem = talkingAudioFileProblem(file);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    let raw = 0;
+    try {
+      raw = await readAudioDuration(file);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not read the audio length.');
+      return;
+    }
+    const length = talkingLengthMessage(plan, talkingQuality, raw);
+    const seconds = roundMotionSeconds(raw);
+    if (length || seconds == null) {
+      setError(length || 'Could not read the audio length.');
+      return;
+    }
+    setMotionUploading(true);
+    setError('');
+    try {
+      const attached = await uploadAttachment(user.id, file, 'audio', plan);
+      if (!mounted.current) return;
+      setTalkingAudio({ name: file.name, url: attached.url, path: attached.path, seconds, bytes: file.size });
+    } catch (failure) {
+      if (!mounted.current) return;
+      setError(failure instanceof Error ? failure.message : 'Try again.');
+    } finally {
+      if (mounted.current) setMotionUploading(false);
+    }
+  };
+
+  const takeTalkingPortrait = async (file: File) => {
+    if (!user?.id) return;
+    const problem = checkFile(file, 'image');
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    setMotionUploading(true);
+    setError('');
+    try {
+      const attached = await uploadAttachment(user.id, file, 'image', plan);
+      if (!mounted.current) return;
+      setCharacterId('');
+      setTalkingPortrait({ name: file.name, url: attached.url, path: attached.path });
     } catch (failure) {
       if (!mounted.current) return;
       setError(failure instanceof Error ? failure.message : 'Try again.');
@@ -487,6 +592,39 @@ export const AIStudioDock: React.FC<{
           ...current,
         ]);
         setSettingsOpen(false);
+      } else if (talkingOn) {
+        const videoScope = `editor-talking:${selectedCharacter?.id ?? 'portrait'}:${talkingSource}`;
+        const videoAttempt = generationAttempt(videoScope);
+        const { data, error: videoError, pending } = await invokeGeneration('generate-ad-video', resumeBody(videoScope, {
+          ...talkingVideoRequest({
+            tier: talkingQuality,
+            note: talkingNote,
+            characterId: selectedCharacter?.id,
+            image: selectedCharacter ? null : talkingPortrait,
+            portraitConsent: !!selectedCharacter || talkingConsent,
+            source: talkingSource,
+            script: talkingScript,
+            voiceId: talkingVoice,
+            audio: talkingAudio,
+          }),
+          idempotencyKey: videoAttempt.idempotencyKey,
+          scopeKey: videoAttempt.scopeKey,
+        }), keepWatching(videoScope, () => mounted.current, () => setStatus('Still rendering…')));
+        if (pending) {
+          setStatus('Still rendering…');
+          return;
+        }
+        generationDone(videoScope);
+        if (isStorageFullPayload(data) || (videoError && isStorageFullMessage(videoError))) {
+          setStorageBlock(creditsReturnedOf(data));
+          setError('');
+          setStatus('');
+          return;
+        }
+        if (videoError) throw new Error(videoError);
+        if (typeof data?.videoUrl !== 'string') throw new Error(typeof data?.error === 'string' ? data.error : 'No video was returned.');
+        setResults((current) => [{ id: crypto.randomUUID(), kind: 'video', url: data.videoUrl as string, prompt: talkingNote || talkingScript }, ...current]);
+        setSettingsOpen(false);
       } else if (motionOn && motionReference) {
         const videoScope = `editor-motion:${selectedCharacter?.id ?? 'clip'}:${motionReference.seconds}`;
         const videoAttempt = generationAttempt(videoScope);
@@ -636,7 +774,7 @@ export const AIStudioDock: React.FC<{
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <div className="mb-3 flex shrink-0 flex-col items-start gap-2">
-          {!motionOn && chipsFor(mode).map((chip) => (
+          {!motionOn && !talkingOn && chipsFor(mode).map((chip) => (
             <button
               key={chip.id}
               type="button"
@@ -672,7 +810,7 @@ export const AIStudioDock: React.FC<{
             </div>
           )}
 
-          {!(motionOn && plan === 'free') && <CharacterControls
+          {!((motionOn || talkingOn) && plan === 'free') && <CharacterControls
             characters={(savedCharacters.data ?? []).map((item) => ({
               id: item.id,
               name: item.name,
@@ -694,7 +832,7 @@ export const AIStudioDock: React.FC<{
             tierLabel={characterVideo ? 'Preview quality' : undefined}
             showBestNote={characterBestNote}
             onBestNote={setCharacterBestNote}
-            pickerOnly={motionOn}
+            pickerOnly={motionOn || talkingOn}
           />}
 
           {mode === 'video' && (
@@ -704,7 +842,36 @@ export const AIStudioDock: React.FC<{
                 setVideoStyle(next);
                 setError('');
                 if (next === 'motion') setSettings((current) => ({ ...current, tier: motionTier(plan, current.tier) }));
+                if (next === 'talking') setSettings((current) => ({ ...current, tier: talkingTier(plan, current.tier) }));
               }}
+            />
+          )}
+
+          {talkingOn && (
+            <TalkingPanel
+              plan={plan}
+              tier={talkingQuality}
+              onTier={(next) => setSettings((current) => ({ ...current, tier: next }))}
+              source={talkingSource}
+              onSource={setTalkingSource}
+              script={talkingScript}
+              onScript={setTalkingScript}
+              voiceId={talkingVoice}
+              onVoice={setTalkingVoice}
+              audio={talkingAudio}
+              onPickAudio={(file) => void takeTalkingAudio(file)}
+              onClearAudio={() => setTalkingAudio(null)}
+              note={talkingNote}
+              onNote={setTalkingNote}
+              characterName={selectedCharacter?.name ?? ''}
+              still={talkingPortrait}
+              onPickPortrait={(file) => void takeTalkingPortrait(file)}
+              onClearPortrait={() => setTalkingPortrait(null)}
+              consent={talkingConsent}
+              onConsent={setTalkingConsent}
+              lengthMessage={talkingLengthNote}
+              showBestNote={bestNote}
+              onBestNote={setBestNote}
             />
           )}
 
@@ -730,7 +897,7 @@ export const AIStudioDock: React.FC<{
             />
           )}
 
-          {!(motionOn && plan === 'free') && (
+          {!(motionOn && plan === 'free') && !talkingOn && (
             <textarea
               aria-label="Prompt"
               value={prompt}
@@ -742,7 +909,7 @@ export const AIStudioDock: React.FC<{
           )}
 
           <div className="flex items-center gap-2">
-            {mode === 'video' && !motionOn && (
+            {mode === 'video' && !motionOn && !talkingOn && (
               <div className="relative">
                 <button
                   type="button"
@@ -813,7 +980,7 @@ export const AIStudioDock: React.FC<{
           </div>
         </div>
 
-        {characterVideo && !motionOn && (
+        {characterVideo && !motionOn && !talkingOn && (
           <CharacterVideoSteps
             frames={savedFrames}
             previewUrl={previewUrl}
@@ -832,7 +999,7 @@ export const AIStudioDock: React.FC<{
 
         {settingsOpen && (
           <div data-testid="studio-settings-sheet" className="mt-2.5 shrink-0 rounded-2xl border border-[#333] bg-[#1A1A1A] px-3 py-3.5">
-            {mode === 'video' && !motionOn && (
+            {mode === 'video' && !motionOn && !talkingOn && (
               <>
                 <p className="mb-2 px-0.5 text-[11px] font-semibold text-[#AAAAAA]">Quality</p>
                 <div className="mb-0.5 grid grid-cols-3 gap-2">
@@ -897,7 +1064,7 @@ export const AIStudioDock: React.FC<{
               ))}
             </div>
 
-            {mode === 'video' && !motionOn && (
+            {mode === 'video' && !motionOn && !talkingOn && (
               <>
                 <SheetLabel>Resolution</SheetLabel>
                 <div className="flex flex-wrap gap-1.5">

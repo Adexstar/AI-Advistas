@@ -16,10 +16,11 @@ export function VideoStyleToggle({
   onChange: (value: VideoStyle) => void;
 }) {
   return (
-    <div className="mt-3 grid grid-cols-2 rounded-xl border border-white/[0.08] bg-white/[0.04] p-1" role="tablist" aria-label="Video style">
+    <div className="mt-3 grid grid-cols-3 rounded-xl border border-white/[0.08] bg-white/[0.04] p-1" role="tablist" aria-label="Video style">
       {([
         ['standard', 'Standard'],
         ['motion', 'Copy motion'],
+        ['talking', 'Talking'],
       ] as const).map(([id, label]) => (
         <button
           key={id}
@@ -28,7 +29,7 @@ export function VideoStyleToggle({
           aria-selected={value === id}
           onClick={() => onChange(id)}
           className={cn(
-            'h-8 rounded-[9px] text-[13px] font-medium transition',
+            'h-8 rounded-[9px] px-1 text-[11.5px] font-medium transition sm:text-[13px]',
             value === id ? 'bg-[#7d5cff]/25 text-white' : 'text-white/55 hover:text-white/90',
           )}
         >

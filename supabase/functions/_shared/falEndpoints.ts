@@ -23,7 +23,15 @@ export const ENDPOINTS: Record<VideoMode, Record<Tier, string>> = {
     better: 'fal-ai/kling-video/v2.6/standard/motion-control',
     best: 'fal-ai/kling-video/v3/pro/motion-control',
   },
+  talking: {
+    good: '',
+    better: 'fal-ai/kling-video/ai-avatar/v2/standard',
+    best: 'fal-ai/kling-video/ai-avatar/v2/pro',
+  },
 };
+
+/** Stock speech for Talking. The browser sends a friendly voice id, never this route. */
+export const STOCK_TTS_ENDPOINT = 'fal-ai/kokoro/american-english';
 
 /** List cost in USD per second. Stored by the migration, not shipped to the browser. */
 export const VIDEO_COST: Record<VideoMode, Record<Tier, Record<Resolution, number>>> = {
@@ -43,6 +51,11 @@ export const VIDEO_COST: Record<VideoMode, Record<Tier, Record<Resolution, numbe
     best: { '480p': 0.14, '720p': 0.14 },
   },
   motion: {
+    good: { '480p': 0, '720p': 0 },
+    better: { '480p': 0, '720p': 0 },
+    best: { '480p': 0, '720p': 0 },
+  },
+  talking: {
     good: { '480p': 0, '720p': 0 },
     better: { '480p': 0, '720p': 0 },
     best: { '480p': 0, '720p': 0 },
