@@ -87,6 +87,23 @@ describe('AI Studio panel generation', () => {
     generationDone('panel:videos:A red shoe on white marble');
   });
 
+  it('explains a disabled Generate button and keeps session thumbs on a dark checker', async () => {
+    invokeGeneration.mockResolvedValue({ data: { imageUrl: 'https://cdn.example/white.png' }, error: null, pending: false });
+    render(<AIStudioPanel canvas={null} />);
+    expect(screen.getByTestId('panel-artwork-hint')).toHaveTextContent(/Text tool/);
+    expect(screen.getByTestId('panel-artwork-hint').textContent?.toLowerCase()).not.toMatch(/kling|veo|runway|openai|gemini|flux|seedream/);
+    const create = screen.getByRole('button', { name: /Generate image/ });
+    expect(create).toBeDisabled();
+    expect(screen.getByTestId('panel-generate-hint')).toHaveTextContent('Enter at least 5 words describing the artwork.');
+    fireEvent.change(screen.getByPlaceholderText('Enter 5+ words to describe...'), { target: { value: 'A red shoe on white marble' } });
+    fireEvent.click(screen.getByRole('button', { name: /Generate image/ }));
+    const thumbs = await screen.findAllByTestId('studio-session-thumb');
+    expect(thumbs.length).toBeGreaterThan(0);
+    expect(thumbs[0].className).toContain('bg-zinc-900');
+    expect(thumbs[0].className).toContain('studio-session-thumb');
+    expect(thumbs[0].querySelector('img')).toHaveAttribute('src', 'https://cdn.example/white.png');
+  });
+
   it('sends a new image scope per attempt', async () => {
     const prompt = 'A red shoe on white marble';
     const stable = `panel:images:${prompt}`;

@@ -69,6 +69,7 @@ import { randomUUID } from '@/lib/randomId';
 import { recordCanvas } from '@/components/visual-editor/exportTimeline';
 import { speechProviders } from '@/components/visual-editor/speechProvider';
 import { AIStudioDock } from '@/components/visual-editor/studio/AIStudioDock';
+import { WORKSPACE_ROLES } from '@/lib/workspaceRoles';
 import { takePendingEditorUpload } from '@/lib/designHome';
 import { DesktopContextBar } from '@/components/visual-editor/DesktopContextBar';
 import {
@@ -97,12 +98,12 @@ function selectionMediaUrl(selected: any): string | null {
 const LEFT_TABS = [
   { id: 'templates', label: 'Templates', icon: Layout },
   { id: 'elements', label: 'Elements', icon: Shapes },
-  { id: 'text', label: 'Text', icon: Type },
+  { id: 'text', label: 'Text', icon: Type, hint: 'Headlines, sublines, and calls to action' },
   { id: 'brand', label: 'Brand', icon: Sparkles },
   { id: 'uploads', label: 'Uploads', icon: Upload },
   { id: 'tools', label: 'Tools', icon: Grid3x3 },
   { id: 'projects', label: 'Projects', icon: FolderOpen },
-  { id: 'ai-studio', label: 'AI Studio', icon: Wand2 },
+  { id: 'ai-studio', label: 'AI Studio', icon: Wand2, hint: 'Artwork and backgrounds, not text overlays' },
 ] as const;
 
 const TEMPLATE_CATEGORIES = ['All', 'Social Media', 'Ads', 'Stories', 'Video'];
@@ -141,6 +142,7 @@ const IconRail: React.FC<{ active: string; studioOpen?: boolean; onChange: (id: 
         return (
           <button
             key={t.id}
+            title={'hint' in t ? t.hint : t.label}
             onClick={() => onChange(t.id)}
             className={cn(
               'flex w-full flex-col items-center gap-1 rounded-xl px-1 py-2 transition-colors',
@@ -208,7 +210,10 @@ const TopToolbar: React.FC<{
         </Button>
         <Button variant="ghost" size="icon" className="h-9 w-9 shrink-0 text-neutral-800 hover:bg-black/5" onClick={onUndo} disabled={!canUndo} aria-label="Undo"><Undo2 className={`h-4 w-4 ${canUndo ? '' : 'opacity-30'}`} /></Button>
         <Button variant="ghost" size="icon" className="h-9 w-9 shrink-0 text-neutral-800 hover:bg-black/5" onClick={onRedo} disabled={!canRedo} aria-label="Redo"><Redo2 className={`h-4 w-4 ${canRedo ? '' : 'opacity-30'}`} /></Button>
-        <div className="min-w-0 flex-1" />
+        <div className="min-w-0 flex-1 leading-tight">
+          <p data-testid="editor-workspace-role" className="truncate text-[12px] font-semibold text-neutral-900">{WORKSPACE_ROLES.visualEditor.title}</p>
+          <p className="truncate text-[10px] text-neutral-500">{WORKSPACE_ROLES.visualEditor.description}</p>
+        </div>
         <Button variant="ghost" size="icon" className="h-9 w-9 shrink-0 text-neutral-800 hover:bg-black/5" onClick={() => setMenu(menu === 'more' ? null : 'more')} aria-label="More" aria-expanded={menu === 'more'} title={saveStatus}><MoreHorizontal className="h-4 w-4" /></Button>
         <Button size="sm" className="h-9 shrink-0 rounded-lg bg-primary px-3 text-primary-foreground hover:bg-primary/90" onClick={onExport}>Export</Button>
         {menu === 'more' && (
@@ -228,6 +233,14 @@ const TopToolbar: React.FC<{
       <Button variant="ghost" size="icon" className={cn('hidden h-9 w-9 shrink-0 md:inline-flex', ghost)} onClick={() => (onBack ? onBack() : navigate('/create'))} aria-label={returnToCreate ? 'Back to create ad' : 'Home'}>
         <ChevronLeft className="h-4 w-4" />
       </Button>
+      <div
+        data-testid="editor-workspace-role"
+        title={WORKSPACE_ROLES.visualEditor.description}
+        className="hidden min-w-0 max-w-[22rem] leading-tight lg:block"
+      >
+        <p className="truncate text-[11px] font-semibold text-white">{WORKSPACE_ROLES.visualEditor.title}</p>
+        <p className="truncate text-[10px] font-normal text-[#9a9ca3]">{WORKSPACE_ROLES.visualEditor.description}</p>
+      </div>
       <div className="relative hidden md:block">
         <Button variant="ghost" size="sm" className={cn('h-8', ghost)} aria-expanded={menu === 'file'} onClick={() => setMenu(menu === 'file' ? null : 'file')}>File</Button>
         {menu === 'file' && (
@@ -3758,6 +3771,10 @@ const EditorInner: React.FC = () => {
       onAddImage={(url) => placeStudioResult(url, 'image')}
       onAddVideo={(url) => placeStudioResult(url, 'video')}
       onClose={closeStudio}
+      onOpenText={() => {
+        setStudioOpen(false);
+        openLeftPanel('text');
+      }}
     />
   );
 

@@ -50,6 +50,7 @@ import {
   resolutionAllowed, tierCaption, tierLockMessage, videoRequest,
   type ImageRatio, type MediaMode, type VideoRatio,
 } from '@/lib/adStudio/createMedia';
+import { WORKSPACE_ROLES } from '@/lib/workspaceRoles';
 
 interface Props {
   userId: string;
@@ -850,9 +851,14 @@ export const CreateMediaPage: React.FC<Props> = ({ userId, onClose, initialChara
               </span>
             )}
           </button>
-          <h1 className="text-balance text-center text-[15px] font-semibold leading-tight tracking-tight text-white sm:text-[22px]">
-            Create an <span className="ad-studio-gradient-text">image or video</span>
-          </h1>
+          <div className="min-w-0">
+            <h1 className="text-balance text-center text-[15px] font-semibold leading-tight tracking-tight text-white sm:text-[22px]">
+              Create an <span className="ad-studio-gradient-text">image or video</span>
+            </h1>
+            <p data-testid="create-media-role" className="mt-0.5 text-balance text-center text-[11px] font-normal leading-snug text-white/55 sm:text-xs">
+              {WORKSPACE_ROLES.create.description}
+            </p>
+          </div>
           <button
             type="button"
             onClick={onClose}

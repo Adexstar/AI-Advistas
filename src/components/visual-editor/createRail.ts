@@ -23,7 +23,7 @@ export type CreateToolId = (typeof CREATE_RAIL)[number]['id'];
 export const EDITOR_TOOLS = [
   { id: 'background', label: 'Background', hint: 'Colour the canvas' },
   { id: 'layers', label: 'Layers', hint: 'Reorder, hide, and lock layers' },
-  { id: 'ai-studio', label: 'AI Studio', hint: 'Generate an image from a prompt' },
+  { id: 'ai-studio', label: 'AI Studio', hint: 'Artwork and backgrounds, not text overlays' },
   { id: 'projects', label: 'Projects', hint: 'Open a saved design' },
   { id: 'media', label: 'Media', hint: 'Photos and video in your library' },
 ] as const;

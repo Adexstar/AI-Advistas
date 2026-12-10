@@ -59,7 +59,7 @@ vi.mock('@/lib/adStudio/uploads', async () => {
 
 import { AIStudioDock } from './AIStudioDock';
 
-function renderDock(props: { initialCharacterId?: string; initialMode?: 'image' | 'video'; initialMotion?: boolean; initialTalking?: boolean } = {}) {
+function renderDock(props: { initialCharacterId?: string; initialMode?: 'image' | 'video'; initialMotion?: boolean; initialTalking?: boolean; onOpenText?: () => void } = {}) {
   return render(
     <MemoryRouter>
       <AIStudioDock
@@ -114,6 +114,48 @@ describe('AI Studio dock', () => {
     expect(screen.getByTestId('studio-daily-reset')).toHaveTextContent(dailyResetLabel());
     expect(screen.getByText(creditResetLabel())).toBeInTheDocument();
     expect(dock.textContent?.toLowerCase()).not.toMatch(/kling|veo|runway|fal|endpoint|\bauto\b/);
+  });
+
+  it('points headlines to the Text tool and explains a disabled Generate button', () => {
+    const onOpenText = vi.fn();
+    renderDock({ onOpenText });
+    const hint = screen.getByTestId('studio-artwork-hint');
+    expect(hint).toHaveTextContent('Generates artwork and backgrounds');
+    expect(hint).toHaveTextContent('Text tool');
+    expect(hint.textContent?.toLowerCase()).not.toMatch(/kling|veo|runway|openai|gemini|flux|seedream|endpoint/);
+    fireEvent.click(screen.getByTestId('studio-open-text'));
+    expect(onOpenText).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('studio-create')).toBeDisabled();
+    expect(screen.getByTestId('studio-create')).toHaveAttribute('title', 'Enter a prompt describing the artwork.');
+    expect(screen.getByTestId('studio-generate-hint')).toHaveTextContent('Enter a prompt describing the artwork.');
+  });
+
+  it('explains insufficient credits on the Generate button', () => {
+    planState.balance = {
+      spentMonth: 2000,
+      monthlyAllowance: 2000,
+      dailyCap: 400,
+      spentDay: 0,
+      remainingDay: 400,
+      remainingMonth: 0,
+      plan: 'pro',
+    };
+    renderDock();
+    fireEvent.click(screen.getByRole('button', { name: 'Studio product photo' }));
+    expect(screen.getByTestId('studio-create')).toBeDisabled();
+    expect(screen.getByTestId('studio-generate-hint')).toHaveTextContent('Not enough credits for this generation.');
+    expect(screen.getByTestId('studio-credit-shortfall')).toHaveTextContent('Not enough credits this month.');
+  });
+
+  it('keeps session artwork on a dark checkerboard', async () => {
+    renderDock();
+    fireEvent.click(screen.getByRole('button', { name: 'Studio product photo' }));
+    fireEvent.click(screen.getByTestId('studio-create'));
+    const thumb = await screen.findByTestId('studio-session-thumb');
+    expect(thumb.className).toContain('bg-zinc-900');
+    expect(thumb.className).toContain('studio-session-thumb');
+    expect(thumb.className).toContain('border');
+    expect(thumb.querySelector('img')).toHaveAttribute('src', 'https://cdn.example/out.png');
   });
 
   it('fills the prompt from a chip and generates a text-only image', async () => {

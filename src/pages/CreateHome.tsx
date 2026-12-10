@@ -20,6 +20,7 @@ import {
   setPendingEditorUpload,
 } from '@/lib/designHome';
 import { toast } from '@/hooks/use-toast';
+import { WORKSPACE_ROLES } from '@/lib/workspaceRoles';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import {
@@ -246,6 +247,9 @@ const CreateHome: React.FC = () => {
         <h1 className="text-[1.65rem] font-semibold tracking-tight text-white sm:text-3xl lg:text-[2rem]">
           What will you <span className="create-home-hero-create">create</span> today?
         </h1>
+        <p data-testid="create-workspace-role" className="text-sm text-white/60">
+          {WORKSPACE_ROLES.create.description}
+        </p>
         <label className="relative mx-auto block w-full max-w-xl text-left lg:hidden">
           <span className="sr-only">Search templates or start a design</span>
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-white/40" />

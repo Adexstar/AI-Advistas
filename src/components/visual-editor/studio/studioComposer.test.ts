@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  attachmentKind, canSendStudio, chipsFor, composerAspect, durationAvailable, generateLabel, quoteCredits,
+  STUDIO_ARTWORK_HINT, attachmentKind, canSendStudio, chipsFor, composerAspect, dockBlockReason, durationAvailable, generateLabel, quoteCredits,
   legalVideoSettings, quoteStudio, resolutionChoices, sessionEmptyCopy, studioImageBody, studioVideoBody, withReference,
   type StudioReference,
 } from './studioComposer';
@@ -83,5 +83,28 @@ describe('AI Studio composer', () => {
     const four = [photo('a'), photo('b'), photo('c'), photo('d')];
     expect(withReference(four, photo('e')).error).toMatch(/4 photos/);
     expect(withReference(four, { id: 'clip', kind: 'video', name: 'clip', previewUrl: '', url: 'https://cdn.example/clip.mp4' }).items.some((item) => item.kind === 'video')).toBe(true);
+  });
+
+  it('explains a disabled Generate button without naming a model', () => {
+    const base = {
+      busy: false,
+      uploading: false,
+      unavailable: false,
+      overBudget: false,
+      prompt: '',
+      promptRequired: true,
+      referenceNeeded: '',
+      lengthMessage: '',
+      planMessage: '',
+      quoteOk: true,
+      quoteMessage: '',
+    };
+    expect(dockBlockReason(base)).toBe('Enter a prompt describing the artwork.');
+    expect(dockBlockReason({ ...base, overBudget: true, prompt: 'A glass bottle on marble' })).toBe('Not enough credits for this generation.');
+    expect(dockBlockReason({ ...base, prompt: 'A glass bottle on marble', referenceNeeded: 'Add a photo or video first.' })).toBe('Add a photo or video first.');
+    expect(dockBlockReason({ ...base, busy: true, prompt: 'A glass bottle on marble' })).toBe('Generating. Wait for this to finish.');
+    expect(dockBlockReason({ ...base, prompt: 'A glass bottle on marble' })).toBe('');
+    expect(STUDIO_ARTWORK_HINT.toLowerCase()).not.toMatch(/kling|veo|runway|openai|gemini|flux|seedream|endpoint/);
+    expect(STUDIO_ARTWORK_HINT).toMatch(/Text tool/);
   });
 });

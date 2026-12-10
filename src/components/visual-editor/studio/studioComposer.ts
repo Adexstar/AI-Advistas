@@ -175,6 +175,36 @@ export function generateLabel(credits: number | null, busy: boolean): string {
   return `Generate · ${credits} ${unit}`;
 }
 
+export const STUDIO_ARTWORK_HINT = 'Generates artwork and backgrounds. Headlines, sublines, and CTAs use the Text tool.';
+export const STUDIO_TEXT_ACTION = 'Text tool';
+
+/** Short reason for a disabled Generate button. Empty when generation can start. */
+export function dockBlockReason(input: {
+  busy: boolean;
+  uploading: boolean;
+  unavailable: boolean;
+  unavailableMessage?: string;
+  overBudget: boolean;
+  prompt: string;
+  promptRequired: boolean;
+  referenceNeeded: string;
+  lengthMessage: string;
+  planMessage: string;
+  quoteOk: boolean;
+  quoteMessage: string;
+}): string {
+  if (input.busy) return 'Generating. Wait for this to finish.';
+  if (input.uploading) return 'Wait for the upload to finish.';
+  if (input.planMessage) return input.planMessage;
+  if (input.unavailable) return input.unavailableMessage || 'Generation is not available right now.';
+  if (input.overBudget) return 'Not enough credits for this generation.';
+  if (input.promptRequired && !input.prompt.trim()) return 'Enter a prompt describing the artwork.';
+  if (input.referenceNeeded) return input.referenceNeeded;
+  if (input.lengthMessage) return input.lengthMessage;
+  if (!input.quoteOk) return input.quoteMessage.trim() || 'These settings cannot generate yet.';
+  return '';
+}
+
 export function canSendStudio(input: {
   mode: StudioMode;
   prompt: string;
