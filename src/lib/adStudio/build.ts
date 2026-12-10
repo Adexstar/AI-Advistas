@@ -217,6 +217,7 @@ async function renderFilm(ctx: BuildContext, plan: StudioPlan, notes: string[], 
       duration: choice.duration,
       tier: choice.tier,
       resolution: choice.resolution,
+      aspectRatio: aspect,
       ...(photos.imageCount >= 2 ? { references: photos.references } : { firstFrame: photos.first }),
     }, idempotencyKey, scopeKey), {
       continueWhile: ctx.stillWatching,

@@ -14,6 +14,39 @@ export interface FalJobInput {
   characterOrientation?: 'image' | 'video';
   /** Copy motion only. Defaults to keeping the reference audio. */
   keepOriginalSound?: boolean;
+  /** 16:9, 9:16, or 1:1. Sent only on routes that accept an aspect field. */
+  aspectRatio?: string;
+  /** Native soundtrack. Off unless the caller asked. Talking speech is a separate route. */
+  generateAudio?: boolean;
+}
+
+const VIDEO_ASPECTS = new Set(['16:9', '9:16', '1:1']);
+
+export function supportedVideoAspect(value: unknown): '16:9' | '9:16' | '1:1' | '' {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return VIDEO_ASPECTS.has(text) ? text as '16:9' | '9:16' | '1:1' : '';
+}
+
+/** Fields the video route reads before it builds a provider body. */
+export function videoJobOptions(body: Record<string, unknown>): { aspectRatio: '16:9' | '9:16' | '1:1' | ''; generateAudio: boolean } {
+  return {
+    aspectRatio: supportedVideoAspect(body.aspectRatio ?? body.aspect),
+    generateAudio: body.generateAudio === true || body.generate_audio === true,
+  };
+}
+
+const STABLE_480_MARK = /no warping, melting, squishing, or stretching/i;
+const STABLE_480_LINE = 'Subtle, physically steady camera motion only. Preserve the exact silhouette, proportions, and any printed label. Natural light movement is fine. No warping, melting, squishing, or stretching. No baked-in text, subtitles, captions, or watermarks. No spoken voiceover.';
+
+function withGood480Stability(prompt: string): string {
+  if (STABLE_480_MARK.test(prompt)) return prompt;
+  const body = prompt.trim();
+  return body ? `${body}\n${STABLE_480_LINE}` : STABLE_480_LINE;
+}
+
+function aspectField(value: string | undefined): { aspect_ratio?: '16:9' | '9:16' | '1:1' } {
+  const aspect = supportedVideoAspect(value);
+  return aspect ? { aspect_ratio: aspect } : {};
 }
 
 /** Best Copy motion can carry a face element. The standard route cannot. */
@@ -86,8 +119,11 @@ export function falVideoBody(quote: Quote, job: FalJobInput): Record<string, unk
   }
 
   if (endpoint === 'minimax/h3-max-turbo/image-to-video' || endpoint === 'minimax/h3-max/image-to-video') {
+    // These image routes take the frame from the photo. They have no aspect
+    // field, no negative prompt, and no switch for generated speech.
+    const steady = endpoint === 'minimax/h3-max-turbo/image-to-video' && resolution === '480p';
     return {
-      prompt,
+      prompt: steady ? withGood480Stability(prompt) : prompt,
       image_url: images[0],
       ...(images[1] ? { end_image_url: images[1] } : {}),
       duration,
@@ -102,6 +138,7 @@ export function falVideoBody(quote: Quote, job: FalJobInput): Record<string, unk
       duration,
       resolution: resolution === '720p' ? '768P' : '480P',
       prompt_expansion_mode: 'disabled',
+      ...aspectField(job.aspectRatio),
     };
   }
   if (endpoint === 'alibaba/wan-3.0/reference-to-video') {
@@ -110,8 +147,9 @@ export function falVideoBody(quote: Quote, job: FalJobInput): Record<string, unk
       reference_image_urls: images,
       duration,
       resolution,
-      audio: true,
+      audio: job.generateAudio === true,
       enable_prompt_expansion: false,
+      ...aspectField(job.aspectRatio),
     };
   }
   if (endpoint === 'fal-ai/kling-video/v3/pro/image-to-video') {
@@ -121,7 +159,7 @@ export function falVideoBody(quote: Quote, job: FalJobInput): Record<string, unk
       ...(images[1] ? { end_image_url: images[1] } : {}),
       ...(elements ? { elements } : {}),
       duration: String(duration),
-      generate_audio: true,
+      generate_audio: job.generateAudio === true,
     };
   }
   if (endpoint === 'fal-ai/kling-video/o3/pro/reference-to-video') {
@@ -130,7 +168,8 @@ export function falVideoBody(quote: Quote, job: FalJobInput): Record<string, unk
       image_urls: images,
       ...(elements ? { elements } : {}),
       duration: String(duration),
-      generate_audio: true,
+      generate_audio: job.generateAudio === true,
+      ...aspectField(job.aspectRatio),
     };
   }
   if (endpoint === 'xai/grok-imagine-video/edit-video') {

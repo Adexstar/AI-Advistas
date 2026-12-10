@@ -344,29 +344,82 @@ export function videoPhotoRequest(plan: Pick<AdPlan, 'productImage' | 'shots'>, 
   return { imageCount: photos.imageCount, references: [], firstFrame: photos.first, lastFrame: photos.last };
 }
 
+/**
+ * Motion prompt for image-to-video. Headlines, CTAs, and on-screen lines stay
+ * off this string. The editor draws that copy on top of the finished video.
+ */
 export function planToPrompt(plan: AdPlan): string {
-  const lines = plan.shots.map((shot, index) => (
-    `${index + 1}. ${shot.duration}s ${shot.camera}. ${shot.action} On-screen text: "${shot.onScreenText}". Transition: ${shot.transition}.`
-  ));
+  const product = plan.productName.trim() || 'the referenced product';
+  const ambience = plan.musicMood.trim();
   return [
-    `Product: ${plan.productName || 'the referenced product'}.`,
-    `Goal: ${plan.goal}. Audience: ${plan.audience || 'the buyer'}. Vibe: ${plan.vibe}.`,
-    `Frame ${plan.aspect}. Duration ${plan.duration}s.`,
-    'Exact preservation: the logo, any text, the colours, the materials, and the proportions stay identical.',
+    `Product already in the photo: ${product}.`,
+    `Frame ${plan.aspect}. Duration ${plan.duration}s. Vibe: ${plan.vibe}.`,
     `Look: ${plan.look}.`,
     `Lighting: ${plan.lighting}.`,
-    `Music mood: ${plan.musicMood}.`,
-    'Shots:',
-    ...lines,
+    'Motion:',
+    ...motionLines(plan),
+    'Camera motion stays subtle and physically steady: a small drift or a gentle push, never a large pull-back, vertical pan, or turn that reshapes the product.',
+    'Preserve the exact product silhouette, label geometry, logo, colours, materials, and proportions.',
+    'Natural light movement is fine.',
+    'No warping, melting, squishing, or stretching.',
+    'No baked-in text, headlines, subtitles, captions, watermarks, or new logos.',
+    'No spoken words, no voiceover, and no narration.',
+    ambience ? `Ambient bed only, no vocals: ${ambience}.` : '',
     'Negative: no colour shifts, no extra products, no warped or garbled text, no extra limbs.',
-  ].join('\n');
+  ].filter(Boolean).join('\n');
+}
+
+function motionLines(plan: AdPlan): string[] {
+  const shots = plan.shots;
+  if (plan.duration <= 5) {
+    const lead = shots[0];
+    const camera = steadyCamera(lead?.camera || '');
+    const action = steadyAction(lead?.action || 'Hold on the product. Nothing else enters the frame.');
+    return [
+      `One continuous ${plan.duration}s shot. Camera: ${camera}. ${action}`,
+      'Single continuous smooth shot. No cuts and no multi-shot transitions.',
+    ];
+  }
+  const lines = shots.map((shot, index) => (
+    `${index + 1}. ${shot.duration}s ${steadyCamera(shot.camera)}. ${steadyAction(shot.action)}`
+  ));
+  return [
+    'One smooth camera move, not hard cuts:',
+    ...lines,
+    'Avoid jarring cuts. Keep the product rigid between beats.',
+  ];
+}
+
+function steadyCamera(camera: string): string {
+  const text = camera.replace(/\s+/g, ' ').trim();
+  const lower = text.toLowerCase();
+  if (!text) return 'a slight, level drift';
+  if (/pull[-\s]?back|crane|dolly\s*out|zoom\s*out|reveal/.test(lower)) {
+    return 'a very small steady push that keeps the product the same size';
+  }
+  if (/pan[-\s]?down|vertical\s+pan|tilt\s*down|orbit|tracking/.test(lower)) {
+    return 'a slight level drift that does not stretch the product';
+  }
+  return text;
+}
+
+function steadyAction(action: string): string {
+  const text = action.replace(/\s+/g, ' ').trim();
+  if (!text) return 'Hold on the product. Nothing else enters the frame.';
+  return text
+    .replace(/\bpull(?:s|ed|ing)?\s+back\b/gi, 'hold the framing steady')
+    .replace(/\b(?:zoom|dolly)\s+out\b/gi, 'hold the framing steady')
+    .replace(/\bpan(?:s|ned|ning)?\s+down\b/gi, 'hold the frame level')
+    .replace(/\bvertical\s+pans?\b/gi, 'hold the frame level')
+    .replace(/\borbits?\b/gi, 'drift slightly');
 }
 
 export function shotToPrompt(plan: AdPlan, shot: AdShot): string {
-  return [
-    planToPrompt({ ...plan, shots: [shot], duration: Math.min(15, Math.max(5, Math.round(shot.duration))) as AdDuration }),
-    `This clip is only shot material: ${shot.camera}, ${shot.duration}s.`,
-  ].join('\n');
+  return planToPrompt({
+    ...plan,
+    shots: [shot],
+    duration: Math.min(15, Math.max(5, Math.round(shot.duration))) as AdDuration,
+  });
 }
 
 const PLANS_KEY = 'advista.director.plans';

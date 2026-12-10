@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { createLedger, historyLimit } from '../../../supabase/functions/_shared/creditLedger.ts';
 import { StorageFullError, extensionFor, MAX_MEDIA_BYTES, outputUrls, persistOutputs } from '../../../supabase/functions/_shared/persistOutputs.ts';
-import { ChargedError, falImageBody, falPollFailure, falRejectedSubmit, falStatusStep, falVideoBody, providerSnippet } from '../../../supabase/functions/_shared/falRequest.ts';
+import { ChargedError, falImageBody, falPollFailure, falRejectedSubmit, falStatusStep, falVideoBody, providerSnippet, videoJobOptions } from '../../../supabase/functions/_shared/falRequest.ts';
 import { ENDPOINTS, FLUX_ENDPOINT, IDEOGRAM_ENDPOINT } from '../../../supabase/functions/_shared/falEndpoints.ts';
 import { MESSAGES, chargeablePhotos, legalVideoChoice, planSlug, quoteImage, quoteVideo, refundNotice } from '../../../supabase/functions/_shared/lockedPlan.ts';
 import { runCharged } from '../../../supabase/functions/_shared/runCharged.ts';
@@ -102,18 +102,67 @@ describe('locked credit prices', () => {
     better.endpoint = ENDPOINTS.i2v.better;
     best.endpoint = ENDPOINTS.i2v.best;
     reference.endpoint = ENDPOINTS.reference.best;
-    const turbo = falVideoBody(good, { prompt: 'A shoe turns.', images: ['https://cdn.example/a.jpg'] });
+    const photo = 'https://cdn.example/a.jpg';
+    const second = 'https://cdn.example/b.jpg';
+    const turbo = falVideoBody(good, { prompt: 'A shoe turns.', images: [photo], aspectRatio: '9:16' });
     expect(turbo.resolution).toBe('480P');
     expect(turbo.prompt_expansion_mode).toBe('disabled');
     expect(turbo).not.toHaveProperty('reference_video_urls');
-    expect(falVideoBody(better, { prompt: 'A shoe turns.', images: ['https://cdn.example/a.jpg'] }).resolution).toBe('768P');
-    const kling = falVideoBody(best, { prompt: 'A shoe turns.', images: ['https://cdn.example/a.jpg'] });
-    expect(kling.generate_audio).toBe(true);
+    expect(turbo).not.toHaveProperty('generate_audio');
+    expect(turbo).not.toHaveProperty('audio');
+    expect(turbo).not.toHaveProperty('aspect_ratio');
+    expect(String(turbo.prompt)).toContain('A shoe turns.');
+    expect(String(turbo.prompt)).toContain('No warping, melting, squishing, or stretching.');
+    expect(String(turbo.prompt)).toMatch(/no spoken voiceover/i);
+    const guided = 'Hold the bottle.\nNo warping, melting, squishing, or stretching.';
+    expect(falVideoBody(good, { prompt: guided, images: [photo] }).prompt).toBe(guided);
+    expect(falVideoBody(better, { prompt: 'A shoe turns.', images: [photo] }).resolution).toBe('768P');
+    expect(falVideoBody(better, { prompt: 'A shoe turns.', images: [photo] }).prompt).toBe('A shoe turns.');
+    const kling = falVideoBody(best, { prompt: 'A shoe turns.', images: [photo], aspectRatio: '9:16' });
+    expect(kling.generate_audio).toBe(false);
     expect(kling).not.toHaveProperty('resolution');
-    const refs = falVideoBody(reference, { prompt: 'Image 1 and Image 2.', images: ['https://cdn.example/a.jpg', 'https://cdn.example/b.jpg'] });
-    expect(refs.generate_audio).toBe(true);
+    expect(kling).not.toHaveProperty('aspect_ratio');
+    expect(falVideoBody(best, { prompt: 'A shoe turns.', images: [photo], generateAudio: true }).generate_audio).toBe(true);
+    const refs = falVideoBody(reference, { prompt: 'Image 1 and Image 2.', images: [photo, second], aspectRatio: '9:16' });
+    expect(refs.generate_audio).toBe(false);
+    expect(refs.aspect_ratio).toBe('9:16');
     expect(refs).not.toHaveProperty('reference_video_urls');
     expect(JSON.stringify(refs)).not.toContain('video_url');
+    const miniRef = falVideoBody(
+      { ...good, endpoint: ENDPOINTS.reference.good },
+      { prompt: 'Image 1 and Image 2.', images: [photo, second], aspectRatio: '1:1', generateAudio: true },
+    );
+    expect(miniRef.aspect_ratio).toBe('1:1');
+    expect(miniRef).not.toHaveProperty('generate_audio');
+    expect(miniRef).not.toHaveProperty('audio');
+    const wan = falVideoBody(
+      { ...reference, endpoint: ENDPOINTS.reference.better, resolution: '480p' },
+      { prompt: 'Image 1 and Image 2.', images: [photo, second], aspectRatio: '9:16' },
+    );
+    expect(wan.audio).toBe(false);
+    expect(wan.aspect_ratio).toBe('9:16');
+    expect(wan).not.toHaveProperty('generate_audio');
+    expect(falVideoBody(
+      { ...reference, endpoint: ENDPOINTS.reference.better, resolution: '480p' },
+      { prompt: 'Image 1 and Image 2.', images: [photo, second], generateAudio: true },
+    ).audio).toBe(true);
+    const grokQuote = quoteVideo({ plan: 'pro', tier: 'good', resolution: '480p', duration: 5, imageCount: 0, videoCount: 1, referenceVideoCount: 0 });
+    const editQuote = quoteVideo({ plan: 'pro', tier: 'best', resolution: '480p', duration: 5, imageCount: 0, videoCount: 1, referenceVideoCount: 0 });
+    if (!grokQuote.ok || !editQuote.ok) throw new Error('v2v quote');
+    grokQuote.endpoint = ENDPOINTS.v2v.good;
+    editQuote.endpoint = ENDPOINTS.v2v.best;
+    const clip = 'https://cdn.example/in.mp4';
+    const grok = falVideoBody(grokQuote, { prompt: 'Brighten the bottle.', images: [], videoUrl: clip, aspectRatio: '9:16' });
+    expect(grok).toMatchObject({ prompt: 'Brighten the bottle.', video_url: clip, resolution: '480p' });
+    expect(grok).not.toHaveProperty('generate_audio');
+    expect(grok).not.toHaveProperty('audio');
+    expect(grok).not.toHaveProperty('aspect_ratio');
+    const edited = falVideoBody(editQuote, { prompt: 'Brighten the bottle.', images: [], videoUrl: clip, generateAudio: true });
+    expect(edited).toMatchObject({ video_url: clip, keep_audio: true });
+    expect(edited).not.toHaveProperty('generate_audio');
+    expect(videoJobOptions({ aspectRatio: '9:16' })).toEqual({ aspectRatio: '9:16', generateAudio: false });
+    expect(videoJobOptions({ aspect: '1:1', generate_audio: true })).toEqual({ aspectRatio: '1:1', generateAudio: true });
+    expect(videoJobOptions({ aspectRatio: '4:5', audio: true })).toEqual({ aspectRatio: '', generateAudio: false });
     const picture = quoteImage({ plan: 'pro', textInImage: true, speed: 'turbo', width: 1024, height: 1024, quantity: 2 });
     if (!picture.ok) throw new Error('image');
     picture.endpoint = IDEOGRAM_ENDPOINT;

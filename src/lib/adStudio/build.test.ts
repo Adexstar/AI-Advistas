@@ -14,6 +14,15 @@ vi.mock('@/services/creative/CreativeService', async () => {
   const actual = await vi.importActual<typeof import('@/services/creative/CreativeService')>('@/services/creative/CreativeService');
   return { ...actual, CreativeService: { ...actual.CreativeService, save } };
 });
+vi.mock('./compose', () => ({
+  composeAd: vi.fn(async () => ({
+    pages: [{ objects: [] }],
+    width: 1080,
+    height: 1920,
+    previews: ['data:image/png;base64,abc'],
+    notes: [],
+  })),
+}));
 
 import { buildAd, downloadDataUrl, reviewFilmImageCount, selectFilmPhotos } from './build';
 
@@ -241,6 +250,43 @@ describe('build stays unfinished while a job is still rendering', () => {
       scopeKey: 'ad-studio:sess-1:video',
       idempotencyKey: 'ad-studio:sess-1:video:a1',
     });
+  });
+
+  it('sends a steady motion prompt and the frame aspect', async () => {
+    invokeGeneration.mockResolvedValue({ data: { videoUrl: 'https://cdn.example/v.mp4' }, error: null, pending: false });
+    const headline = 'Glow that shows up by Monday. Cold-pressed Vitamin C + hyaluronic acid. Zero stickiness.';
+    await buildAd({
+      userId: 'user-1',
+      session: blankSession({ id: 'sess-serum', formatId: 'story', prompt: 'Vitamin C serum bottle', length: 5 }),
+      plan: plan([{
+        id: 's1',
+        type: 'Hook',
+        text: headline,
+        duration: 5,
+        visual: 'A serum bottle held still on marble',
+        imageUrl: 'https://cdn.example/serum.jpg',
+      }]),
+      brand: null,
+      providers,
+      billingPlan: 'pro',
+      onProgress: () => undefined,
+    });
+    const call = invokeGeneration.mock.calls.find((item) => item[0] === 'generate-ad-video');
+    expect(call?.[0]).toBe('generate-ad-video');
+    const body = call?.[1] as Record<string, unknown>;
+    expect(body.aspectRatio).toBe('9:16');
+    expect(body.tier).toBe('good');
+    expect(body.resolution).toBe('480p');
+    const prompt = String(body.prompt);
+    expect(prompt).not.toContain(headline);
+    expect(prompt).not.toContain('On-screen text');
+    expect(prompt).not.toContain('Zero stickiness');
+    expect(prompt).not.toContain('Vitamin C +');
+    expect(prompt).toContain('A serum bottle held still on marble');
+    expect(prompt).toContain('Single continuous smooth shot.');
+    expect(prompt).toContain('No warping, melting, squishing, or stretching.');
+    expect(prompt).toMatch(/no baked-in text/i);
+    expect(prompt).toMatch(/no spoken words/i);
   });
 });
 

@@ -219,6 +219,7 @@ export function studioVideoBody(input: {
     duration: input.settings.duration,
     tier: input.settings.tier,
     resolution: input.settings.resolution,
+    aspectRatio: input.aspect,
   };
   if (videoUrl && photos.length < 2) body.videoUrl = videoUrl;
   else if (photos.length >= 2) body.references = photos;

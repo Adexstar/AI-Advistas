@@ -5,6 +5,7 @@
 import { CONSENT_MESSAGE, PUBLIC_FIGURE_MESSAGE, publicFigureFields } from './characterGuard.ts';
 import { STOCK_TTS_ENDPOINT } from './falEndpoints.ts';
 import { ChargedError, falStatusStep, queueUrl } from './falRequest.ts';
+import { sanitizeSpokenText } from './spokenText.ts';
 import {
   MAX_TALKING_AUDIO_BYTES, MAX_TALKING_NOTE_CHARS, MESSAGES, estimateTalkingSeconds, roundMotionSeconds,
   type Tier,
@@ -113,7 +114,7 @@ export function inspectTalkingRequest(body: Record<string, unknown>): { ok: true
 export function stockSpeechBody(script: string, voiceId: string): { prompt: string; voice: string; speed: number } {
   const voice = providerVoiceId(voiceId);
   if (!voice) throw new Error(MESSAGES.talkingVoice);
-  const prompt = script.trim();
+  const prompt = sanitizeSpokenText(script);
   if (!prompt) throw new Error(MESSAGES.talkingSource);
   return { prompt, voice, speed: 1 };
 }

@@ -149,6 +149,7 @@ export function videoRequest(input: {
     duration: input.duration,
     tier: input.tier,
     resolution: input.resolution,
+    aspectRatio: input.ratio,
   };
   if (input.hold.videoCount === 1 && input.hold.videoUrl) body.videoUrl = input.hold.videoUrl;
   else if (input.hold.photos.imageCount >= 2) body.references = input.hold.photos.references;

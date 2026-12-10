@@ -55,7 +55,7 @@ describe('character video route', () => {
     const plain = falVideoBody(best, { prompt: 'A shoe turns.', images: [START] });
     expect(plain).not.toHaveProperty('elements');
     expect(plain.prompt).toBe('A shoe turns.');
-    expect(plain).toMatchObject({ start_image_url: START, generate_audio: true });
+    expect(plain).toMatchObject({ start_image_url: START, generate_audio: false });
 
     const kling = falVideoBody(best, {
       prompt: 'A shoe turns.',
@@ -89,7 +89,7 @@ describe('character video route', () => {
     expect(refs.prompt).toBe('@Element1 walks in.\nImage 1 and Image 2.');
     expect(refs.image_urls).toEqual([START, 'https://cdn.example/b.jpg']);
     expect(refs.elements).toEqual([{ frontal_image_url: PORTRAIT, reference_image_urls: [ANGLES[0]] }]);
-    expect(refs.generate_audio).toBe(true);
+    expect(refs.generate_audio).toBe(false);
 
     const turbo = falVideoBody(good, {
       prompt: 'A shoe turns.',
@@ -97,7 +97,9 @@ describe('character video route', () => {
       elements: [{ frontalImageUrl: PORTRAIT, referenceImageUrls: [ANGLES[0]] }],
     });
     expect(turbo).not.toHaveProperty('elements');
-    expect(turbo.prompt).toBe('A shoe turns.');
+    expect(String(turbo.prompt).startsWith('A shoe turns.')).toBe(true);
+    expect(turbo.prompt).toContain('No warping, melting');
+    expect(turbo).not.toHaveProperty('generate_audio');
     expect(JSON.stringify(turbo)).not.toContain('@Element1');
     expect(JSON.stringify(turbo)).not.toContain(PORTRAIT);
     expect(falVideoBody(good, { prompt: 'A shoe turns.', images: [START] })).toMatchObject({

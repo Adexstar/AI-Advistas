@@ -197,7 +197,7 @@ export const AdVideoFlow: React.FC<{
         const scope = `editor:${plan.id}:film`;
         const attempt = generationAttempt(scope);
         const url = await renderClip(planToPrompt(plan), legal.duration, photos.firstFrame, photos.lastFrame, plan.audio, size, {
-          tier: legal.tier, resolution, references: photos.references,
+          tier: legal.tier, resolution, aspect: plan.aspect, references: photos.references,
           idempotencyKey: attempt.idempotencyKey, scopeKey: attempt.scopeKey, watchScope: scope,
           onPending: () => setNotice('Still rendering…'),
           continueWhile: () => mounted.current,
@@ -211,7 +211,7 @@ export const AdVideoFlow: React.FC<{
           const scope = `editor:${plan.id}:shot:${shot.id}`;
           const attempt = generationAttempt(scope);
           const url = await renderClip(shotToPrompt(plan, shot), 5, photo, '', false, size, {
-            tier: legal.tier, resolution,
+            tier: legal.tier, resolution, aspect: plan.aspect,
             idempotencyKey: attempt.idempotencyKey, scopeKey: attempt.scopeKey, watchScope: scope,
             onPending: () => setNotice('Still rendering…'),
             continueWhile: () => mounted.current,
@@ -423,7 +423,7 @@ export async function renderClip(
   lastFrame: string,
   _audio: boolean,
   _size: { width: number; height: number },
-  spec: { tier?: AdPlan['quality']; resolution?: '480p' | '720p'; references?: string[]; idempotencyKey?: string; scopeKey?: string; watchScope?: string; onPending?: () => void; continueWhile?: () => boolean } = {},
+  spec: { tier?: AdPlan['quality']; resolution?: '480p' | '720p'; aspect?: AdAspect; references?: string[]; idempotencyKey?: string; scopeKey?: string; watchScope?: string; onPending?: () => void; continueWhile?: () => boolean } = {},
 ): Promise<string> {
   const counted = chargeablePhotos({ references: spec.references, firstFrame, lastFrame });
   const media = counted.imageCount >= 2
@@ -436,6 +436,7 @@ export async function renderClip(
     duration,
     tier: spec.tier || 'good',
     resolution: spec.resolution || '480p',
+    ...(spec.aspect ? { aspectRatio: spec.aspect } : {}),
     ...media,
     idempotencyKey: spec.idempotencyKey,
     scopeKey: spec.scopeKey,
