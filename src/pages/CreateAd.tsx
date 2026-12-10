@@ -4,7 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useForm, Controller } from 'react-hook-form';
 import { toast } from 'sonner';
 import {
-  ArrowLeft, ArrowRight, Check, Eye,
+  ArrowLeft, ArrowRight, Check, Download as DownloadIcon, Eye,
   Facebook, Instagram, Linkedin, Image as ImageIcon, Link, Loader2, MapPin,
   Save, Send, Sparkles, Target, Upload, Users, Video, X, Edit3,
   Calendar as CalendarIcon, ShoppingCart, Menu,
@@ -26,7 +26,16 @@ import { TemplateEngine } from '@/services/templates/TemplateEngine';
 import { CreateAdTemplatePicker, type PickerTemplate } from '@/components/ad/CreateAdTemplatePicker';
 import { CreateAdMediaPicker } from '@/components/ad/CreateAdMediaPicker';
 import { isDraftStatus } from '@/lib/campaignStatus';
-import { PublishingService } from '@/services/publishing';
+import {
+  ATTACHED_CREATIVE_NOTE,
+  canSelectWizardStep,
+  campaignCanSkipSetup,
+  launchPackIssue,
+  parseWizardStep,
+  platformsFromList,
+  resolveWizardStep,
+} from '@/lib/createAdWizard';
+import { LaunchPackPanel } from '@/components/ad/LaunchPackPanel';
 import type { Json } from '@/integrations/supabase/types';
 
 /* ------------------------------------------------------------------ */
@@ -105,29 +114,46 @@ const GENDERS = ['All', 'Men', 'Women'];
 /* Progress Bar                                                        */
 /* ------------------------------------------------------------------ */
 
-function StepProgress({ step }: { step: number }) {
+function StepProgress({ step, onSelect }: { step: number; onSelect: (step: number) => void }) {
   return (
     <div className="mx-auto flex w-full max-w-xl items-center gap-1 px-4 py-3 sm:gap-2 sm:px-6">
       {STEPS.map((s, i) => {
         const idx = i + 1;
         const active = step === idx;
         const completed = step > idx;
+        const clickable = canSelectWizardStep(step, idx);
+        const marker = (
+          <>
+            <div className={cn(
+              'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold transition-all sm:h-7 sm:w-7 sm:text-xs',
+              active && 'bg-primary text-white shadow-sm',
+              completed && 'bg-primary text-white',
+              !active && !completed && 'border border-border bg-background text-muted-foreground',
+            )}>
+              {completed ? <Check className="h-3 w-3 sm:h-3.5 sm:w-3.5" /> : idx}
+            </div>
+            <span className={cn(
+              'max-w-full truncate text-[10px] font-medium sm:text-[11px]',
+              active || completed ? 'text-primary' : 'text-muted-foreground',
+            )}>{s.label}</span>
+          </>
+        );
         return (
           <div key={s.id} className="flex min-w-0 flex-1 items-center last:flex-none">
-            <div className="flex min-w-0 flex-col items-center gap-1">
-              <div className={cn(
-                'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold transition-all sm:h-7 sm:w-7 sm:text-xs',
-                active && 'bg-primary text-white shadow-sm',
-                completed && 'bg-primary text-white',
-                !active && !completed && 'border border-border bg-background text-muted-foreground',
-              )}>
-                {completed ? <Check className="h-3 w-3 sm:h-3.5 sm:w-3.5" /> : idx}
+            {clickable ? (
+              <button
+                type="button"
+                onClick={() => onSelect(idx)}
+                aria-label={`Go to ${s.label}`}
+                className="flex min-w-0 cursor-pointer flex-col items-center gap-1 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {marker}
+              </button>
+            ) : (
+              <div className="flex min-w-0 flex-col items-center gap-1" aria-current={active ? 'step' : undefined}>
+                {marker}
               </div>
-              <span className={cn(
-                'max-w-full truncate text-[10px] font-medium sm:text-[11px]',
-                active || completed ? 'text-primary' : 'text-muted-foreground',
-              )}>{s.label}</span>
-            </div>
+            )}
             {i < STEPS.length - 1 && (
               <div className={cn(
                 'mx-1 mb-4 h-px min-w-[8px] flex-1 sm:mx-2',
@@ -185,8 +211,15 @@ export default function CreateAd() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const [searchParams] = useSearchParams();
-  const requestedStep = Number(searchParams.get('step'));
-  const [step, setStep] = useState(requestedStep >= 1 && requestedStep <= 5 ? requestedStep : searchParams.has('campaignId') ? 2 : 1);
+  const requestedStep = parseWizardStep(searchParams.get('step'));
+  const hasCampaignParam = searchParams.has('campaignId');
+  const hasAttachedCreative = searchParams.has('adId');
+  const [step, setStep] = useState(() => resolveWizardStep({
+    requestedStep,
+    hasCampaign: hasCampaignParam,
+    hasAttachedCreative,
+    campaignReady: false,
+  }));
   const [draftId, setDraftId] = useState<string | null>(searchParams.get('campaignId'));
   const [creativeId, setCreativeId] = useState<string | null>(null);
   const draftIdRef = useRef(draftId);
@@ -196,7 +229,8 @@ export default function CreateAd() {
   const saveInFlight = useRef<Promise<string | null> | null>(null);
   const [restoring, setRestoring] = useState(searchParams.has('campaignId') || searchParams.has('adId'));
   const [saving, setSaving] = useState(false);
-  const [publishing, setPublishing] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [launchPackReady, setLaunchPackReady] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle');
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -214,7 +248,7 @@ export default function CreateAd() {
   const fileRef = useRef<HTMLInputElement>(null);
   const stepScrollRef = useRef<HTMLDivElement>(null);
 
-  const { register, watch, control, handleSubmit, setValue, reset } = useForm<FormValues>({
+  const { register, watch, control, setValue, reset } = useForm<FormValues>({
     defaultValues: {
       name: '', objective: 'conversions', platforms: ['facebook', 'instagram'],
       mediaUrl: '', primaryText: '', headline: '', descriptionCopy: '', cta: 'Shop Now', websiteUrl: '',
@@ -244,11 +278,17 @@ export default function CreateAd() {
           setCreativeId(creative.id);
           creativeIdRef.current = creative.id;
           setDesignName(creative.name || (typeof content.templateName === 'string' ? content.templateName : 'Attached design'));
-          if (creative.preview_url || content.mediaUrl) {
-            reset({ ...values, mediaUrl: creative.preview_url ?? content.mediaUrl ?? '' });
-          }
-          setStep((current) => (current < 2 ? 2 : current));
-          setRestoring(false);
+          const text = (key: 'primaryText' | 'headline' | 'descriptionCopy' | 'cta' | 'websiteUrl') =>
+            typeof content[key] === 'string' ? content[key] : undefined;
+          reset({
+            ...values,
+            mediaUrl: creative.preview_url ?? content.mediaUrl ?? '',
+            primaryText: text('primaryText') ?? '',
+            headline: text('headline') ?? '',
+            descriptionCopy: text('descriptionCopy') ?? '',
+            cta: text('cta') ?? values.cta,
+            websiteUrl: text('websiteUrl') ?? '',
+          });
           return;
         }
         const [{ data: campaign, error }, creatives] = await Promise.all([
@@ -270,12 +310,13 @@ export default function CreateAd() {
         hasCanvasRef.current = !!creative?.canvas_data;
         const settings = campaign.settings as Partial<FormValues>;
         const audience = campaign.target_audience as Record<string, any>;
+        const platforms = platformsFromList(campaign.platform);
         reset({ ...values, ...settings, ...copy, name: campaign.name, objective: campaign.objective,
-          platforms: campaign.platform?.split(',').filter(Boolean) ?? [], budgetAmount: campaign.budget,
+          platforms, budgetAmount: campaign.budget,
           startDate: campaign.start_date ? new Date(campaign.start_date) : new Date(),
           endDate: campaign.end_date ? new Date(campaign.end_date) : null,
-          location: audience.location ?? '', ageMin: audience.age_min ?? 18, ageMax: audience.age_max ?? 55,
-          gender: audience.gender ?? 'All', interests: audience.interests ?? '',
+          location: audience?.location ?? '', ageMin: audience?.age_min ?? 18, ageMax: audience?.age_max ?? 55,
+          gender: audience?.gender ?? 'All', interests: audience?.interests ?? '',
           mediaUrl: creative?.preview_url ?? copy.mediaUrl ?? '',
         });
         setCreativeId(creative?.id ?? null);
@@ -283,6 +324,12 @@ export default function CreateAd() {
         setDesignName(typeof content.templateName === 'string' ? content.templateName : creative?.name ?? null);
         const savedInterests = typeof audience?.interests === 'string' ? audience.interests : '';
         setInterests(savedInterests.split(',').map((item) => item.trim()).filter(Boolean));
+        setStep(resolveWizardStep({
+          requestedStep,
+          hasCampaign: true,
+          hasAttachedCreative,
+          campaignReady: campaignCanSkipSetup(campaign.name, platforms),
+        }));
       } catch (error) {
         toast.error(error instanceof Error ? error.message : 'Could not restore campaign');
       } finally { if (!cancelled) setRestoring(false); }
@@ -293,7 +340,7 @@ export default function CreateAd() {
   }, [searchParams, user?.id, reset]);
 
   useEffect(() => {
-    stepScrollRef.current?.scrollTo({ top: 0 });
+    stepScrollRef.current?.scrollTo?.({ top: 0 });
   }, [step]);
 
 
@@ -495,48 +542,41 @@ export default function CreateAd() {
     return () => { if (autosaveRef.current) clearTimeout(autosaveRef.current); };
   }, [values.name, values.objective, values.budgetAmount, values.platforms.join(','), values.startDate, values.endDate, values.headline, values.primaryText, values.descriptionCopy, values.cta, values.websiteUrl, values.mediaUrl, values.location, values.ageMin, values.ageMax, values.gender, values.interests]);
 
-  const publish = handleSubmit(async () => {
-    if (!values.name) { toast.error('Campaign name is required'); setStep(1); return; }
-    if (!values.platforms.length) { toast.error('Choose at least one platform'); setStep(1); return; }
-    if (!values.termsAccepted) { toast.error('Please accept the terms'); return; }
-    setPublishing(true);
+  // v1 saves the draft and opens a launch pack. Live provider publish stays in PublishingService.
+  const saveLaunchPack = async () => {
+    const issue = launchPackIssue({
+      name: values.name,
+      platforms: values.platforms,
+      location: values.location,
+      budgetAmount: Number(values.budgetAmount) || 0,
+    });
+    if (issue) {
+      toast.error(issue.message);
+      setStep(issue.step);
+      return;
+    }
+    if (!values.termsAccepted) {
+      toast.error('Confirm you have rights to this media');
+      return;
+    }
+    setExporting(true);
     try {
       const id = await saveDraft(true);
-      const creativeId = creativeIdRef.current;
-      if (!id || !user || !creativeId) {
-        toast.error('Save the ad before publishing');
+      if (!id) {
+        toast.error('Could not save this campaign');
         return;
       }
-      const outcome = await PublishingService.publish({
-        campaignId: id,
-        when: 'now',
-        targets: values.platforms.map((platform) => ({
-          platform,
-          mode: platform === 'google' ? 'paid' as const : 'social' as const,
-        })),
-        asset: {
-          id: creativeId,
-          userId: user.id,
-          campaignId: id,
-          platform: values.platforms[0],
-          goal: values.objective,
-          status: 'draft',
-          mediaUrl: values.mediaUrl || undefined,
-          headline: values.headline,
-          body: values.primaryText,
-          cta: values.cta,
-        },
-      });
-      const failed = outcome.results.filter((result) => !result.ok);
-      if (failed.length) toast.error(failed.map((result) => `${result.platform}: ${result.error ?? 'Unavailable'}`).join(' · '));
-      else toast.success('Published');
-      navigate(`/campaigns/${id}`);
-    } catch (e: any) {
-      toast.error(e.message || 'Failed to publish campaign');
+      setLaunchPackReady(true);
+      toast.success('Campaign saved');
+      window.setTimeout(() => document.getElementById('launch-pack')?.scrollIntoView?.({ block: 'nearest' }), 50);
     } finally {
-      setPublishing(false);
+      setExporting(false);
     }
-  });
+  };
+
+  const selectStep = (next: number) => {
+    if (canSelectWizardStep(step, next)) setStep(next);
+  };
 
   /* ---------- Media upload ---------- */
   const handleFile = async (f: File) => {
@@ -574,8 +614,15 @@ export default function CreateAd() {
   /* ------------------------------------------------------------------ */
   /* STEP 1 — Setup                                                     */
   /* ------------------------------------------------------------------ */
+  const creativeAttached = Boolean(designName || values.mediaUrl);
   const StepSetup = (
     <StepPanel>
+        {creativeAttached && (
+          <p className="inline-flex items-center gap-2 rounded-full border border-border bg-muted/40 px-3 py-1 text-xs text-muted-foreground">
+            <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden />
+            {ATTACHED_CREATIVE_NOTE}
+          </p>
+        )}
         <StepSection title="Campaign setup" subtitle="Name the campaign, pick an objective, and choose where it runs.">
           <div className="space-y-4">
             <Field label="Campaign Name" required>
@@ -598,7 +645,7 @@ export default function CreateAd() {
                   const selected = values.platforms.includes(p.value);
                   const Icon = p.icon;
                   return (
-                    <button key={p.value} type="button" onClick={() => togglePlatform(p.value)}
+                    <button key={p.value} type="button" aria-pressed={selected} onClick={() => togglePlatform(p.value)}
                       className={cn(
                         'relative flex h-[72px] flex-col items-center justify-center rounded-[10px] border-[1.5px] text-xs font-medium text-foreground transition',
                         selected ? 'border-primary bg-primary/10' : 'border-border bg-background',
@@ -786,7 +833,10 @@ export default function CreateAd() {
           </Field>
         </div>
       </StepSection>
-      <div className="flex justify-end">
+      <div className="flex justify-between gap-3">
+        <button onClick={prevStep} className="flex h-10 items-center gap-1 rounded-lg border border-border px-4 text-sm font-medium text-foreground transition hover:bg-muted/50">
+          <ArrowLeft className="h-4 w-4" /> Back
+        </button>
         <button onClick={nextStep} className="flex h-10 items-center gap-2 rounded-lg bg-primary px-5 text-sm font-semibold text-white transition hover:bg-primary/90">
           Continue <ArrowRight className="h-4 w-4" />
         </button>
@@ -1028,11 +1078,11 @@ export default function CreateAd() {
   );
 
   /* ------------------------------------------------------------------ */
-  /* STEP 5 — Review & Publish                                           */
+  /* STEP 5 — Review & launch pack                                        */
   /* ------------------------------------------------------------------ */
   const StepReview = (
     <StepPanel wide>
-      <StepSection title="Review" subtitle="Confirm the details, then publish.">
+      <StepSection title="Review" subtitle="Confirm the details, then save a launch pack.">
         <div className="grid gap-4 sm:grid-cols-2">
           <ReviewCard title="Campaign" rows={[
             ['Name', values.name || '—'],
@@ -1061,19 +1111,33 @@ export default function CreateAd() {
 
         {adPreview}
 
-        <div className="flex items-start gap-2">
+        <label className="flex items-start gap-2">
           <Controller control={control} name="termsAccepted" render={({ field }) => (
             <input type="checkbox" checked={field.value} onChange={(e) => field.onChange(e.target.checked)}
               className="mt-0.5 accent-primary" />
           )} />
-          <p className="text-xs text-muted-foreground">I have rights to this media and content, and I agree to the platform advertising policies.</p>
-        </div>
+          <span className="text-xs text-muted-foreground">I have rights to this media and content, and I agree to the platform advertising policies.</span>
+        </label>
 
-        <button onClick={publish} disabled={publishing || !values.termsAccepted}
+        <button type="button" onClick={() => void saveLaunchPack()} disabled={exporting}
           className="flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-primary text-sm font-semibold text-white transition hover:bg-primary/90 disabled:opacity-50">
-          {publishing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-          {publishing ? 'Publishing…' : 'Publish campaign'}
+          {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <DownloadIcon className="h-4 w-4" />}
+          {exporting ? 'Saving…' : 'Save campaign & get launch pack'}
         </button>
+
+        {launchPackReady && (
+          <LaunchPackPanel
+            mediaUrl={values.mediaUrl}
+            platforms={values.platforms}
+            copy={{
+              primaryText: values.primaryText,
+              headline: values.headline,
+              descriptionCopy: values.descriptionCopy,
+              cta: values.cta,
+              websiteUrl: values.websiteUrl,
+            }}
+          />
+        )}
       </StepSection>
 
       <div className="flex justify-start">
@@ -1134,35 +1198,43 @@ export default function CreateAd() {
               <Eye className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Preview</span>
             </button>
             <button
-              onClick={() => { if (step < 5) nextStep(); else void publish(); }}
-              disabled={publishing}
+              type="button"
+              onClick={() => { if (step < 5) nextStep(); else void saveLaunchPack(); }}
+              disabled={exporting}
               className="grid h-8 w-8 place-items-center rounded-lg bg-primary text-xs font-semibold text-primary-foreground transition hover:bg-primary/90 sm:flex sm:h-9 sm:w-auto sm:items-center sm:gap-1.5 sm:px-3.5">
-              {publishing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : step < 5 ? <ArrowRight className="h-3.5 w-3.5" /> : <Send className="h-3.5 w-3.5" />}
-              <span className="hidden sm:inline">{step < 5 ? 'Continue' : 'Publish'}</span>
+              {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : step < 5 ? <ArrowRight className="h-3.5 w-3.5" /> : <DownloadIcon className="h-3.5 w-3.5" />}
+              <span className="hidden sm:inline">{step < 5 ? 'Continue' : 'Export'}</span>
             </button>
           </div>
         </div>
 
         <div className="border-t border-border bg-background">
-          <StepProgress step={step} />
+          <StepProgress step={step} onSelect={selectStep} />
         </div>
       </div>
 
       {/* Only this pane scrolls — content cannot pass under the chrome */}
       <div ref={stepScrollRef} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
         <div className="mx-auto w-full max-w-3xl px-4 py-5 sm:px-6 sm:py-6">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={step}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.15 }}
-              className="w-full"
-            >
-              {stepContent}
-            </motion.div>
-          </AnimatePresence>
+          {restoring ? (
+            <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground" role="status">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Loading
+            </div>
+          ) : (
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={step}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.15 }}
+                className="w-full"
+              >
+                {stepContent}
+              </motion.div>
+            </AnimatePresence>
+          )}
         </div>
       </div>
     </div>
