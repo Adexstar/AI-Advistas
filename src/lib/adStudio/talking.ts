@@ -7,6 +7,8 @@ import {
   type PlanSlug, type Tier,
 } from '@/services/billing/lockedPlan';
 
+export { sanitizeSpokenText } from '../../../supabase/functions/_shared/spokenText.ts';
+
 export const TALKING_TIP = 'A clean, well-lit head-and-shoulders portrait gives the best lip sync.';
 export const TALKING_DISCLOSURE = 'Realistic people in these videos are AI-generated.';
 export const TALKING_STARTER_CAP = 'Starter talking videos can run up to 15 seconds.';

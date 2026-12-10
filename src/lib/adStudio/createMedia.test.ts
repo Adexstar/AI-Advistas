@@ -93,7 +93,7 @@ describe('create media quotes', () => {
       duration: 5,
       hold: mediaHold([photo], null),
     });
-    expect(one).toMatchObject({ tier: 'good', resolution: '720p', duration: 5, firstFrame: photo });
+    expect(one).toMatchObject({ tier: 'good', resolution: '720p', duration: 5, firstFrame: photo, aspectRatio: '9:16' });
     expect(one.prompt).toContain('Frame 9:16.');
     expect(one).not.toHaveProperty('references');
     expect(String(one.prompt)).not.toMatch(/minimax|kling|fal-ai|wan|grok/i);
@@ -107,6 +107,7 @@ describe('create media quotes', () => {
       duration: 8,
       hold: mediaHold([photo, second, 'blob:nope'], null),
     });
+    expect(many.aspectRatio).toBe('1:1');
     expect(many.references).toEqual([photo, second]);
     expect(many.prompt).toContain(ADVISTA_STYLES[1].direction);
     expect(many.prompt).toContain('Frame 1:1.');

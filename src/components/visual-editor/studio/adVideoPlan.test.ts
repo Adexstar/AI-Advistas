@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   addShot, applyPreset, estimateCredits, fitShots, moveShot, parseShotPlan, planFromModel,
-  planToPrompt, removeShot, templatePlan, totalDuration, blankPlan, videoFailureMessage, videoPhotoRequest,
+  planToPrompt, removeShot, shotToPrompt, templatePlan, totalDuration, blankPlan, videoFailureMessage, videoPhotoRequest,
 } from './adVideoPlan';
 import { quoteVideo } from '@/services/billing/lockedPlan';
 
@@ -52,8 +52,50 @@ describe('ad video director plan', () => {
     expect(plan?.shots).toHaveLength(4);
     expect(totalDuration(plan!.shots)).toBe(10);
     expect(plan?.shots[0].from).toBe('model');
-    expect(planToPrompt(plan!)).toContain('macro glide');
-    expect(planToPrompt(plan!)).toContain('no warped or garbled text');
+    const prompt = planToPrompt(plan!);
+    expect(prompt).toContain('macro glide');
+    expect(prompt).toContain('no warped or garbled text');
+    expect(prompt).not.toContain('On-screen text');
+    expect(prompt).not.toContain('Shop the drop');
+    expect(prompt).not.toContain('Same last');
+    expect(prompt).not.toContain('Transition:');
+    expect(prompt).toContain('No warping, melting, squishing, or stretching.');
+    expect(prompt).toMatch(/no baked-in text/i);
+    expect(prompt).toMatch(/no spoken words/i);
+  });
+
+  it('writes a 5s product shot as one steady move and leaves the headline out', () => {
+    const headline = 'Glow that shows up by Monday. Cold-pressed Vitamin C + hyaluronic acid. Zero stickiness.';
+    const plan = blankPlan({
+      duration: 5,
+      aspect: '9:16',
+      productName: 'Vitamin C serum',
+      vibe: 'Quiet',
+      shots: [{
+        id: 's1',
+        duration: 5,
+        camera: 'crane pull-back',
+        action: 'Pull back to show the whole bottle.',
+        onScreenText: headline,
+        transition: 'cut',
+        frameUrl: '',
+        from: 'model',
+      }],
+    });
+    const prompt = planToPrompt(plan);
+    expect(prompt).not.toContain(headline);
+    expect(prompt).not.toContain('On-screen text');
+    expect(prompt).not.toContain('Zero stickiness');
+    expect(prompt).not.toContain('Vitamin C +');
+    expect(prompt).not.toContain('crane pull-back');
+    expect(prompt).not.toMatch(/\bpull back\b/i);
+    expect(prompt).toContain('One continuous 5s shot.');
+    expect(prompt).toContain('Single continuous smooth shot.');
+    expect(prompt).toContain('No warping, melting, squishing, or stretching.');
+    expect(prompt).toContain('No baked-in text');
+    expect(prompt).toMatch(/Frame 9:16/);
+    expect(shotToPrompt(plan, plan.shots[0])).not.toContain('crane pull-back');
+    expect(shotToPrompt(plan, plan.shots[0])).not.toContain(headline);
   });
 
   it('prefills a starter and prices the button', () => {

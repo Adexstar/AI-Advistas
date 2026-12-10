@@ -8,7 +8,7 @@ import { characterIdOf, prepareCharacterVideo, type CharacterRow } from "./chara
 import { publicFigureFields } from "./characterGuard.ts";
 import { ownedMediaPath } from "./characterPreflight.ts";
 import { inspectTalkingRequest, prepareTalkingSpeech, talkingAvatarBody } from "./talkingVideo.ts";
-import { ChargedError, falImageBody, falPollFailure, falRejectedSubmit, falStatusStep, falVideoBody, providerSnippet, queueUrl, readAsset } from "./falRequest.ts";
+import { ChargedError, falImageBody, falPollFailure, falRejectedSubmit, falStatusStep, falVideoBody, providerSnippet, queueUrl, readAsset, videoJobOptions } from "./falRequest.ts";
 import { quoteOf, type BeginOk, type BeginResult } from "./creditLedger.ts";
 import { StorageFullError, isStorageFullError, persistOutputs } from "./persistOutputs.ts";
 import { runCharged } from "./runCharged.ts";
@@ -137,6 +137,7 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
       ? "image"
       : "";
   const keepOriginalSound = body.keepOriginalSound === false || body.keep_original_sound === false ? false : true;
+  const videoOptions = videoJobOptions(body);
   const images = photos.imageCount >= 2
     ? photos.references
     : photos.first
@@ -312,6 +313,8 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
           elements: providerElements,
           characterOrientation: motion && (orientation === "video" || orientation === "image") ? orientation : undefined,
           keepOriginalSound: motion ? keepOriginalSound : undefined,
+          aspectRatio: videoOptions.aspectRatio,
+          generateAudio: videoOptions.generateAudio,
         })
         : falImageBody(quote, { prompt, images, speed: request.speed === "balanced" ? "balanced" : "turbo" });
       let response: Response;

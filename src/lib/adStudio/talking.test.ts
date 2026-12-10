@@ -9,6 +9,7 @@ import {
 import {
   STOCK_VOICES, inspectTalkingRequest, prepareTalkingSpeech, providerVoiceId, readSpeechAudio, stockSpeechBody, talkingAvatarBody,
 } from '../../../supabase/functions/_shared/talkingVideo.ts';
+import { sanitizeSpokenText } from '../../../supabase/functions/_shared/spokenText.ts';
 import { STOCK_VOICES as CLIENT_VOICES, quoteTalking, talkingAudioFileProblem, talkingLengthMessage, talkingScriptMessage, talkingVideoRequest } from './talking';
 
 const PORTRAIT = 'user-1/characters/portrait.jpg';
@@ -104,6 +105,27 @@ describe('talking voice and request', () => {
     ]);
 
     expect(stockSpeechBody('Hello there', 'warm-female')).toEqual({ prompt: 'Hello there', voice: 'af_heart', speed: 1 });
+    expect(sanitizeSpokenText('Cold-pressed Vitamin C + hyaluronic acid')).toBe('Cold-pressed Vitamin C plus hyaluronic acid');
+    expect(sanitizeSpokenText('Vitamin C +')).toBe('Vitamin C plus');
+    expect(sanitizeSpokenText('100% natural & organic')).toBe('100 percent natural and organic');
+    expect(sanitizeSpokenText('Shop Now →')).toBe('Shop Now');
+    expect(sanitizeSpokenText('Before -> after')).toBe('Before, after');
+    expect(sanitizeSpokenText('“Glow” — today')).toBe('"Glow", today');
+    expect(sanitizeSpokenText('  C++  ')).toBe('C plus plus');
+    expect(stockSpeechBody('Cold-pressed Vitamin C + hyaluronic acid', 'warm-female').prompt).toBe('Cold-pressed Vitamin C plus hyaluronic acid');
+    const written = 'Vitamin C + hyaluronic';
+    const requested = talkingVideoRequest({
+      tier: 'better',
+      note: 'Warm natural smile',
+      characterId: 'char-1',
+      portraitConsent: true,
+      source: 'script',
+      script: written,
+      voiceId: 'warm-female',
+      audio: null,
+    });
+    expect(requested.script).toBe(written);
+    expect(stockSpeechBody(String(requested.script), 'calm-male').prompt).toBe('Vitamin C plus hyaluronic');
     const avatar = talkingAvatarBody({
       imageUrl: 'https://cdn.example/portrait.jpg',
       audioUrl: 'https://cdn.example/speech.wav',

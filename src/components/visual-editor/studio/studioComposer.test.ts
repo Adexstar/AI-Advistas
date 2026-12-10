@@ -62,6 +62,7 @@ describe('AI Studio composer', () => {
       duration: 5,
       tier: 'best',
       resolution: '720p',
+      aspectRatio: '9:16',
       firstFrame: 'https://cdn.example/brush.jpg',
     });
     expect(studioVideoBody({
