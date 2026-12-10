@@ -7,6 +7,7 @@ import { chargeablePhotos, MEDIA_STORAGE_BYTES, MESSAGES, storageFullGenerationM
 import { characterIdOf, prepareCharacterVideo, type CharacterRow } from "./characterVideo.ts";
 import { publicFigureFields } from "./characterGuard.ts";
 import { ownedMediaPath } from "./characterPreflight.ts";
+import { inspectTalkingRequest, prepareTalkingSpeech, talkingAvatarBody } from "./talkingVideo.ts";
 import { ChargedError, falImageBody, falPollFailure, falRejectedSubmit, falStatusStep, falVideoBody, providerSnippet, queueUrl, readAsset } from "./falRequest.ts";
 import { quoteOf, type BeginOk, type BeginResult } from "./creditLedger.ts";
 import { StorageFullError, isStorageFullError, persistOutputs } from "./persistOutputs.ts";
@@ -125,6 +126,11 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
   const referenceVideos = unique([...httpUrls(body.referenceVideos), ...httpUrls(body.referenceVideoUrls)]);
   const sourceVideo = httpUrls(body.videoUrl)[0] || httpUrls(body.sourceVideo)[0] || httpUrls(body.videos)[0] || "";
   const motion = kind === "video" && body.mode === "motion";
+  const talking = kind === "video" && body.mode === "talking";
+  const talkingInput = talking && !pollId ? inspectTalkingRequest(body) : null;
+  if (talkingInput && talkingInput.ok === false) {
+    return json({ error: talkingInput.error, code: talkingInput.code, creditsCharged: 0 }, talkingInput.http);
+  }
   const orientation = body.characterOrientation === "video" || body.character_orientation === "video"
     ? "video"
     : body.characterOrientation === "image" || body.character_orientation === "image"
@@ -140,13 +146,16 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
   const speed: 'turbo' | 'balanced' = body.speed === "balanced" || body.speed === "BALANCED" ? "balanced" : "turbo";
   const request = {
     job: kind === "video" ? "video" : "image",
-    tier: typeof body.tier === "string" && body.tier ? body.tier.toLowerCase() : "good",
+    tier: talkingInput && talkingInput.ok
+      ? talkingInput.tier
+      : (typeof body.tier === "string" && body.tier ? body.tier.toLowerCase() : "good"),
     resolution: body.resolution === "720p" || body.resolution === "480p" ? body.resolution : (body.resolution ? String(body.resolution) : "480p"),
-    duration: body.duration ?? 5,
-    imageCount: motion ? 1 : (sourceVideo || referenceVideos.length ? 0 : photos.imageCount),
-    videoCount: motion ? 0 : (sourceVideo && referenceVideos.length === 0 && photos.imageCount < 2 ? 1 : 0),
-    referenceVideoCount: motion ? 0 : (referenceVideos.length > 0 || (sourceVideo && photos.imageCount >= 2) ? 1 : 0),
+    duration: talkingInput && talkingInput.ok ? talkingInput.duration : (body.duration ?? 5),
+    imageCount: motion || talking ? 1 : (sourceVideo || referenceVideos.length ? 0 : photos.imageCount),
+    videoCount: motion || talking ? 0 : (sourceVideo && referenceVideos.length === 0 && photos.imageCount < 2 ? 1 : 0),
+    referenceVideoCount: motion || talking ? 0 : (referenceVideos.length > 0 || (sourceVideo && photos.imageCount >= 2) ? 1 : 0),
     ...(motion ? { mode: "motion", characterOrientation: orientation } : {}),
+    ...(talkingInput && talkingInput.ok ? { mode: "talking" as const, script: talkingInput.script } : {}),
     textInImage,
     speed,
     width: Number(body.width) || 1024,
@@ -157,12 +166,14 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
     prompt,
   };
 
-  if (!pollId && !prompt && !motion) return json({ error: MESSAGES.prompt, creditsCharged: 0 }, 400);
+  if (!pollId && !prompt && !motion && !talking) return json({ error: MESSAGES.prompt, creditsCharged: 0 }, 400);
 
-  let providerPrompt = prompt;
+  let providerPrompt = talkingInput && talkingInput.ok ? talkingInput.prompt : prompt;
   let providerElements: Array<{ frontalImageUrl: string; referenceImageUrls: string[] }> | undefined;
   let motionImage = photos.first || httpUrls(body.imageUrl)[0] || "";
   let motionVideo = sourceVideo;
+  let talkingImage = "";
+  let talkingAudio = "";
   if (motion && !pollId && !((typeof body.characterId === "string" && body.characterId.trim()) || (typeof body.character_id === "string" && body.character_id.trim()))) {
     const figure = publicFigureFields([prompt]);
     if (figure) return json({ error: figure, code: "not_allowed", creditsCharged: 0 }, 400);
@@ -190,6 +201,9 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
         providerElements = prepared.elements;
         if (motion && !motionImage.startsWith("http") && prepared.elements[0]?.frontalImageUrl) {
           motionImage = prepared.elements[0].frontalImageUrl;
+        }
+        if (talking && !talkingImage.startsWith("http") && prepared.elements[0]?.frontalImageUrl) {
+          talkingImage = prepared.elements[0].frontalImageUrl;
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : MESSAGES.creditsUnavailable;
@@ -225,6 +239,22 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
     }
   }
 
+  if (talking && talkingInput && talkingInput.ok && !pollId) {
+    try {
+      if (talkingInput.imagePath && !talkingImage.startsWith("http")) talkingImage = await signCharacterPath(userId, talkingInput.imagePath);
+      if (talkingInput.audioPath) talkingAudio = await signCharacterPath(userId, talkingInput.audioPath);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Those photos are not in your library.";
+      return json({ error: message, code: "invalid", creditsCharged: 0 }, 400);
+    }
+    if (!talkingImage.startsWith("http")) {
+      return json({ error: MESSAGES.talkingPortrait, code: "invalid", creditsCharged: 0 }, 400);
+    }
+    if (!talkingInput.script && !talkingAudio.startsWith("http")) {
+      return json({ error: MESSAGES.talkingSource, code: "not_allowed", creditsCharged: 0 }, 400);
+    }
+  }
+
   const described = (data: BeginResult): BeginResult => {
     if (!data.ok) return data;
     const tier = data.tier !== undefined ? data.tier : request.job === "video" ? request.tier : null;
@@ -257,7 +287,23 @@ export async function handleCharged(req: Request, userId: string, kind: "image" 
       const key = falKey();
       if (!key || !gate.endpoint) throw new ChargedError(MESSAGES.notConfigured, "not_configured");
       const quote = quoteOf(gate);
-      const input = kind === "video" && !textInImage
+      let avatarAudio = talkingAudio;
+      if (talking && talkingInput && talkingInput.ok && talkingInput.script) {
+        const speechKey = falKey();
+        if (!speechKey) throw new ChargedError(MESSAGES.notConfigured, "not_configured");
+        avatarAudio = await prepareTalkingSpeech({
+          script: talkingInput.script,
+          voiceId: talkingInput.voiceId,
+          key: speechKey,
+        });
+      }
+      const input = talking
+        ? talkingAvatarBody({
+          imageUrl: talkingImage,
+          audioUrl: avatarAudio,
+          prompt: talkingInput && talkingInput.ok ? talkingInput.prompt : '',
+        })
+        : kind === "video" && !textInImage
         ? falVideoBody(quote, {
           prompt: providerPrompt,
           images: motion ? [motionImage] : images,

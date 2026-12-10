@@ -522,7 +522,7 @@ const AdStudio: React.FC = () => {
   if (createMedia) {
     return (
       <div className="flex min-h-full flex-1 flex-col" data-testid="ad-studio">
-        <CreateMediaPage userId={userId} initialCharacterId={searchParams.get('character')} initialMode={searchParams.get('mode') === 'video' || searchParams.get('motion') === '1' ? 'video' : 'image'} initialMotion={searchParams.get('motion') === '1'} onClose={() => setCreateMedia(false)} />
+        <CreateMediaPage userId={userId} initialCharacterId={searchParams.get('character')} initialMode={searchParams.get('mode') === 'video' || searchParams.get('motion') === '1' || searchParams.get('talking') === '1' ? 'video' : 'image'} initialMotion={searchParams.get('motion') === '1'} initialTalking={searchParams.get('talking') === '1'} onClose={() => setCreateMedia(false)} />
       </div>
     );
   }

@@ -71,10 +71,16 @@ const libraryState = vi.hoisted(() => ({
 }));
 
 const readVideoDuration = vi.hoisted(() => vi.fn(async () => 6));
+const readAudioDuration = vi.hoisted(() => vi.fn(async () => 10));
 
 vi.mock('@/lib/adStudio/motion', async () => {
   const actual = await vi.importActual<typeof import('@/lib/adStudio/motion')>('@/lib/adStudio/motion');
   return { ...actual, readVideoDuration };
+});
+
+vi.mock('@/lib/adStudio/talking', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/adStudio/talking')>('@/lib/adStudio/talking');
+  return { ...actual, readAudioDuration };
 });
 
 vi.mock('@/hooks/useMediaLibrary', () => ({
@@ -120,6 +126,8 @@ describe('Create image or video page', () => {
     generationDone.mockReset();
     readVideoDuration.mockReset();
     readVideoDuration.mockResolvedValue(6);
+    readAudioDuration.mockReset();
+    readAudioDuration.mockResolvedValue(10);
     vi.mocked(uploadAttachment).mockClear();
     planState.refresh.mockReset();
     invokeGeneration.mockResolvedValue({ data: { imageUrl: 'https://cdn.example/out.png', images: ['https://cdn.example/out.png'] }, error: null, pending: false });
@@ -559,6 +567,92 @@ describe('character picker', () => {
       resolution: '480p',
     }), expect.anything());
     expect(JSON.stringify(invokeGeneration.mock.calls.at(-1)?.[1])).not.toMatch(/kling|fal-ai|endpoint/i);
+  });
+
+  it('locks talking on the free plan and prices a starter script or upload', async () => {
+    planState.current = 'free';
+    planState.balance = { spentMonth: 0, monthlyAllowance: 100, dailyCap: 40, plan: 'free' };
+    const locked = renderPage();
+    fireEvent.click(screen.getByRole('tab', { name: 'Video' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Talking' }));
+    const panel = screen.getByRole('region', { name: 'Talking' });
+    expect(panel).toHaveTextContent('Talking UGC videos start on Starter.');
+    expect(within(panel).getByRole('link', { name: 'Upgrade' })).toHaveAttribute('href', '/billing');
+    expect(screen.getByRole('button', { name: 'Generate' })).toBeDisabled();
+    expect(within(panel).queryByRole('button', { name: 'Better' })).not.toBeInTheDocument();
+    expect(panel.textContent).not.toMatch(/kokoro|kling|fal-ai|avatar|af_heart/i);
+    locked.unmount();
+
+    planState.current = 'starter';
+    planState.balance = { spentMonth: 0, monthlyAllowance: 500, dailyCap: 150, plan: 'starter' };
+    characterState.list = [{ id: 'char-1', name: 'Mira Sol', kind: 'person', brandLabel: null, portraitUrl: 'https://cdn.example/mira.png' }];
+    renderPage();
+    fireEvent.click(screen.getByRole('tab', { name: 'Video' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Talking' }));
+    const talking = screen.getByRole('region', { name: 'Talking' });
+    expect(talking).toHaveTextContent('Starter talking videos can run up to 15 seconds.');
+    expect(talking).toHaveTextContent('A clean, well-lit head-and-shoulders portrait gives the best lip sync.');
+    expect(talking).toHaveTextContent('Realistic people in these videos are AI-generated.');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Character' }), { target: { value: 'char-1' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Script' }), { target: { value: 'a'.repeat(226) } });
+    expect(talking).toHaveTextContent('That script is longer than this plan allows.');
+    expect(screen.getByRole('button', { name: 'Generate' })).toBeDisabled();
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Script' }), { target: { value: 'a'.repeat(30) } });
+    expect(screen.getByTestId('talking-script-count')).toHaveTextContent('30 / 225 characters · about 2 seconds');
+    const scriptGenerate = screen.getByRole('button', { name: 'Generate · 16 credits' });
+    expect(scriptGenerate).toBeEnabled();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Delivery note' }), { target: { value: 'Warm natural smile' } });
+    invokeGeneration.mockResolvedValueOnce({ data: { videoUrl: 'https://cdn.example/talk.mp4' }, error: null, pending: false });
+    fireEvent.click(scriptGenerate);
+    expect(invokeGeneration).toHaveBeenCalledWith('generate-ad-video', expect.objectContaining({
+      mode: 'talking',
+      tier: 'better',
+      duration: 2,
+      script: 'a'.repeat(30),
+      voiceId: 'warm-female',
+      characterId: 'char-1',
+      prompt: 'Warm natural smile',
+      resolution: '480p',
+    }), expect.anything());
+    expect(JSON.stringify(invokeGeneration.mock.calls.at(-1)?.[1])).not.toMatch(/kokoro|kling|fal-ai|af_heart|am_michael/);
+    expect(await screen.findByLabelText('Generated video')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Make another' }));
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Upload audio' }));
+    expect(screen.queryByRole('textbox', { name: 'Script' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Audio file')).toBeInTheDocument();
+    readAudioDuration.mockResolvedValueOnce(20);
+    const audioUploads = () => vi.mocked(uploadAttachment).mock.calls.filter((call) => call[2] === 'audio');
+    const audioUploadsBefore = audioUploads().length;
+    fireEvent.change(screen.getByLabelText('Audio file'), {
+      target: { files: [new File(['audio'], 'long.mp3', { type: 'audio/mpeg' })] },
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Starter talking videos can run up to 15 seconds.');
+    expect(readAudioDuration).toHaveBeenCalled();
+    expect(audioUploads().length).toBe(audioUploadsBefore);
+
+    readAudioDuration.mockResolvedValueOnce(10);
+    fireEvent.change(screen.getByLabelText('Audio file'), {
+      target: { files: [new File(['audio'], 'line.mp3', { type: 'audio/mpeg' })] },
+    });
+    const audioGenerate = await screen.findByRole('button', { name: 'Generate · 80 credits' });
+    expect(audioGenerate).toBeEnabled();
+    const uploaded = screen.getByRole('region', { name: 'Talking' });
+    expect(uploaded).toHaveTextContent('line.mp3');
+    expect(uploaded).toHaveTextContent('10s');
+    invokeGeneration.mockResolvedValueOnce({ data: { videoUrl: 'https://cdn.example/talk.mp4' }, error: null, pending: false });
+    fireEvent.click(audioGenerate);
+    expect(invokeGeneration).toHaveBeenLastCalledWith('generate-ad-video', expect.objectContaining({
+      mode: 'talking',
+      tier: 'better',
+      duration: 10,
+      audioPath: 'path',
+      audioBytes: 5,
+      characterId: 'char-1',
+    }), expect.anything());
+    expect(invokeGeneration.mock.calls.at(-1)?.[1]).not.toHaveProperty('script');
+    expect(await screen.findByLabelText('Generated video')).toBeInTheDocument();
   });
 });
 

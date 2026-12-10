@@ -4,7 +4,7 @@
 
 export type PlanSlug = 'free' | 'starter' | 'pro';
 export type Tier = 'good' | 'better' | 'best';
-export type VideoMode = 'i2v' | 'v2v' | 'reference' | 'motion';
+export type VideoMode = 'i2v' | 'v2v' | 'reference' | 'motion' | 'talking';
 export type CharacterOrientation = 'image' | 'video';
 export type Resolution = '480p' | '720p';
 export type ImageSpeed = 'turbo' | 'balanced';
@@ -52,7 +52,22 @@ export const VIDEO_CREDITS: Record<VideoMode, Record<Tier, Record<Resolution, nu
     better: { '480p': 10, '720p': 10 },
     best: { '480p': 22, '720p': 22 },
   },
+  /** Flat per-second rates. Good is not a Talking quality. */
+  talking: {
+    good: { '480p': 0, '720p': 0 },
+    better: { '480p': 8, '720p': 8 },
+    best: { '480p': 15, '720p': 15 },
+  },
 };
+
+/** Spoken length estimate. Starter 225 characters is 15 seconds. Pro 450 characters is 30 seconds. */
+export const TALKING_CHARS_PER_SECOND = 15;
+
+/** Uploaded speech for a talking video. Longer files are refused before a hold. */
+export const MAX_TALKING_AUDIO_BYTES = 15 * 1024 * 1024;
+
+/** Optional expression note sent with a talking video. */
+export const MAX_TALKING_NOTE_CHARS = 240;
 
 export const IMAGE_CREDITS = {
   flux: 1,
@@ -74,6 +89,15 @@ export const MESSAGES = {
   motionStyle: 'Choose how the motion should follow the reference.',
   motionShort: 'That reference video is too short.',
   motionBody: 'Make sure the reference video clearly shows the person\'s head and upper body — close-up face-only clips can\'t be tracked.',
+  talkingPlan: 'Talking UGC videos start on Starter.',
+  talkingQuality: 'Talking uses Better or Best.',
+  talkingScript: 'That script is longer than this plan allows.',
+  talkingMatch: 'That script does not match the selected length.',
+  talkingShort: 'That audio is too short.',
+  talkingVoice: 'Choose a stock voice.',
+  talkingPortrait: 'Add a character portrait.',
+  talkingSource: 'Write a script or upload audio.',
+  talkingNote: 'Keep the delivery note shorter.',
   tooLong: 'That length is longer than this plan allows.',
   resolution: 'That resolution is not available on this plan.',
   tier: 'That quality is not available on this plan.',
@@ -176,6 +200,7 @@ export function resolutionsFor(plan: PlanSlug): Resolution[] {
 }
 
 export function maxVideoSeconds(plan: PlanSlug, tier: Tier, mode: VideoMode): number {
+  if (mode === 'talking') return maxTalkingSeconds(plan, tier);
   if (mode === 'motion') return maxMotionSeconds(plan, tier, 'video');
   if (!tiersFor(plan).includes(tier)) return 0;
   const planMax = plan === 'free' ? 5 : plan === 'starter' ? (tier === 'good' ? 10 : 8) : (tier === 'best' ? 8 : 12);
@@ -195,6 +220,31 @@ export function maxMotionSeconds(plan: PlanSlug, tier: Tier, orientation: Charac
   return cap;
 }
 
+/**
+ * Talking video length cap in whole seconds.
+ * Free is refused. Starter Better is 15 seconds. Pro Better and Best are 30 seconds.
+ */
+export function maxTalkingSeconds(plan: PlanSlug, tier: Tier): number {
+  if (plan !== 'starter' && plan !== 'pro') return 0;
+  if (tier !== 'better' && tier !== 'best') return 0;
+  if (!tiersFor(plan).includes(tier)) return 0;
+  return plan === 'starter' ? 15 : 30;
+}
+
+/** Starter 225 characters. Pro 450 characters. Free is not a talking plan. */
+export function maxTalkingChars(plan: PlanSlug): number {
+  if (plan === 'starter') return maxTalkingSeconds(plan, 'better') * TALKING_CHARS_PER_SECOND;
+  if (plan === 'pro') return maxTalkingSeconds(plan, 'best') * TALKING_CHARS_PER_SECOND;
+  return 0;
+}
+
+/** Whole seconds from a script, about 15 characters each. Empty text is 0. */
+export function estimateTalkingSeconds(script: string): number {
+  const chars = script.trim().length;
+  if (chars <= 0) return 0;
+  return Math.max(1, Math.ceil(chars / TALKING_CHARS_PER_SECOND));
+}
+
 /** Nearest whole second. Sub-second clips that round to 0 are not billable. */
 export function roundMotionSeconds(duration: number): number | null {
   if (!Number.isFinite(duration) || duration <= 0) return null;
@@ -203,6 +253,7 @@ export function roundMotionSeconds(duration: number): number | null {
 }
 
 export function durationChoices(plan: PlanSlug, tier: Tier, mode: VideoMode): number[] {
+  if (mode === 'talking') return [];
   const max = maxVideoSeconds(plan, tier, mode);
   return [5, 8, 10, 12].filter((seconds) => seconds <= max);
 }
@@ -237,9 +288,11 @@ export interface VideoRequest {
   imageCount: number;
   videoCount: number;
   referenceVideoCount: number;
-  /** Set only for Copy motion. Other jobs still choose a mode from the counts. */
+  /** Set for Copy motion and Talking. Other jobs still choose a mode from the counts. */
   mode?: VideoMode;
   characterOrientation?: CharacterOrientation;
+  /** Talking script. When set, the billed seconds are the character estimate. */
+  script?: string;
 }
 
 const httpPhoto = (value: string | null | undefined) => (
@@ -307,8 +360,54 @@ function quoteMotion(input: VideoRequest): QuoteResult {
   };
 }
 
+function quoteTalking(input: VideoRequest): QuoteResult {
+  if (input.plan !== 'starter' && input.plan !== 'pro') {
+    return { ok: false, code: 'not_allowed', message: MESSAGES.talkingPlan };
+  }
+  if (input.tier !== 'better' && input.tier !== 'best') {
+    return { ok: false, code: 'not_allowed', message: MESSAGES.talkingQuality };
+  }
+  if (!tiersFor(input.plan).includes(input.tier)) {
+    return { ok: false, code: 'not_allowed', message: input.tier === 'best' ? 'Best is available on Pro.' : MESSAGES.tier };
+  }
+  if (input.resolution !== '480p' && input.resolution !== '720p') {
+    return { ok: false, code: 'not_allowed', message: MESSAGES.resolution };
+  }
+  const script = (input.script ?? '').trim();
+  const maxChars = maxTalkingChars(input.plan);
+  if (script.length > maxChars) return { ok: false, code: 'not_allowed', message: MESSAGES.talkingScript };
+  let duration: number;
+  if (script) {
+    const estimate = estimateTalkingSeconds(script);
+    const rounded = roundMotionSeconds(input.duration);
+    if (rounded !== estimate) return { ok: false, code: 'invalid', message: MESSAGES.talkingMatch };
+    duration = estimate;
+  } else {
+    const rounded = roundMotionSeconds(input.duration);
+    if (rounded == null) return { ok: false, code: 'invalid', message: MESSAGES.talkingShort };
+    duration = rounded;
+  }
+  const max = maxTalkingSeconds(input.plan, input.tier);
+  if (duration > max) return { ok: false, code: 'not_allowed', message: MESSAGES.tooLong };
+  const rate = VIDEO_CREDITS.talking[input.tier][input.resolution];
+  return {
+    ok: true,
+    credits: rate * duration,
+    estimatedCost: 0,
+    endpoint: null,
+    mode: 'talking',
+    tier: input.tier,
+    duration,
+    resolution: input.resolution,
+    width: 0,
+    height: 0,
+    quantity: 1,
+  };
+}
+
 export function quoteVideo(input: VideoRequest): QuoteResult {
   if (input.mode === 'motion') return quoteMotion(input);
+  if (input.mode === 'talking') return quoteTalking(input);
   const mode = chooseVideoMode(input);
   if (typeof mode !== 'string') return mode;
   if (!tiersFor(input.plan).includes(input.tier)) {
