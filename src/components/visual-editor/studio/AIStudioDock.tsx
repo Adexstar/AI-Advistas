@@ -5,6 +5,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { usePlan } from '@/hooks/usePlan';
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
+import { randomUUID } from '@/lib/randomId';
 import { useProviders } from '@/lib/adStudio/providers';
 import { ACCEPT, checkFile, isStorageFullMessage, uploadAttachment } from '@/lib/adStudio/uploads';
 import { creditMeter, creditResetLabel, creditShortfallText, creditsFit, creditsMeterText, dailyCreditsText, dailyResetLabel } from '@/components/ad-studio/CreateMediaPage';
@@ -458,7 +459,7 @@ export const AIStudioDock: React.FC<{
         continue;
       }
       setError('');
-      const id = crypto.randomUUID();
+      const id = randomUUID();
       const previewUrl = URL.createObjectURL(file);
       const incoming: StudioReference = { id, kind, name: file.name, previewUrl, url: '' };
       let rejected = '';
@@ -524,7 +525,7 @@ export const AIStudioDock: React.FC<{
       return;
     }
     const kind = /\.(mp4|webm|mov|m4v)(\?|$)/i.test(url) ? 'video' : 'image';
-    const incoming: StudioReference = { id: crypto.randomUUID(), kind, name: 'Canvas', previewUrl: url, url };
+    const incoming: StudioReference = { id: randomUUID(), kind, name: 'Canvas', previewUrl: url, url };
     setReferences((current) => {
       const next = withReference(current, incoming);
       if (next.error) toast({ title: next.error, variant: 'destructive' });
@@ -588,7 +589,7 @@ export const AIStudioDock: React.FC<{
         const urls = selectedCharacter ? characterPreviewUrls(data) : (Array.isArray(data?.images) ? data.images.filter((url): url is string => typeof url === 'string') : typeof data?.imageUrl === 'string' ? [data.imageUrl] : []);
         if (imageError || urls.length === 0) throw new Error(imageError || (typeof data?.error === 'string' ? data.error : 'No image was returned.'));
         setResults((current) => [
-          ...urls.filter((url) => typeof url === 'string').map((url) => ({ id: crypto.randomUUID(), kind: 'image' as const, url, prompt })),
+          ...urls.filter((url) => typeof url === 'string').map((url) => ({ id: randomUUID(), kind: 'image' as const, url, prompt })),
           ...current,
         ]);
         setSettingsOpen(false);
@@ -623,7 +624,7 @@ export const AIStudioDock: React.FC<{
         }
         if (videoError) throw new Error(videoError);
         if (typeof data?.videoUrl !== 'string') throw new Error(typeof data?.error === 'string' ? data.error : 'No video was returned.');
-        setResults((current) => [{ id: crypto.randomUUID(), kind: 'video', url: data.videoUrl as string, prompt: talkingNote || talkingScript }, ...current]);
+        setResults((current) => [{ id: randomUUID(), kind: 'video', url: data.videoUrl as string, prompt: talkingNote || talkingScript }, ...current]);
         setSettingsOpen(false);
       } else if (motionOn && motionReference) {
         const videoScope = `editor-motion:${selectedCharacter?.id ?? 'clip'}:${motionReference.seconds}`;
@@ -655,7 +656,7 @@ export const AIStudioDock: React.FC<{
         }
         if (videoError) throw new Error(videoError);
         if (typeof data?.videoUrl !== 'string') throw new Error(typeof data?.error === 'string' ? data.error : 'No video was returned.');
-        setResults((current) => [{ id: crypto.randomUUID(), kind: 'video', url: data.videoUrl as string, prompt }, ...current]);
+        setResults((current) => [{ id: randomUUID(), kind: 'video', url: data.videoUrl as string, prompt }, ...current]);
         setSettingsOpen(false);
       } else {
         const videoScope = selectedCharacter ? `editor-video:${selectedCharacter.id}:${prompt.slice(0, 40)}` : scope;
@@ -685,7 +686,7 @@ export const AIStudioDock: React.FC<{
         }
         if (videoError) throw new Error(videoError);
         if (typeof data?.videoUrl !== 'string') throw new Error(typeof data?.error === 'string' ? data.error : 'No video was returned.');
-        setResults((current) => [{ id: crypto.randomUUID(), kind: 'video', url: data.videoUrl as string, prompt }, ...current]);
+        setResults((current) => [{ id: randomUUID(), kind: 'video', url: data.videoUrl as string, prompt }, ...current]);
         setSettingsOpen(false);
       }
       refresh();

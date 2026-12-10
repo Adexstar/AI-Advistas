@@ -1,4 +1,5 @@
 import { supabase } from '@/integrations/supabase/client';
+import { randomUUID } from '@/lib/randomId';
 import { messageFromBody, readEdgePayload } from '@/services/edgeError';
 import { MESSAGES, refundNotice } from '@/services/billing/lockedPlan';
 
@@ -17,7 +18,7 @@ export function attemptKeys(scope: string, attempt: string): { idempotencyKey: s
 export function generationAttempt(scope: string): { idempotencyKey: string; scopeKey: string } {
   const existing = inflight.get(scope);
   if (existing) return { idempotencyKey: existing, scopeKey: existing };
-  const { idempotencyKey } = attemptKeys(scope, crypto.randomUUID());
+  const { idempotencyKey } = attemptKeys(scope, randomUUID());
   inflight.set(scope, idempotencyKey);
   return { idempotencyKey, scopeKey: idempotencyKey };
 }

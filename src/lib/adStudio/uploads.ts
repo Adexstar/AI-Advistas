@@ -3,6 +3,7 @@
 // sees them too.
 
 import { supabase } from '@/integrations/supabase/client';
+import { randomUUID } from '@/lib/randomId';
 import { signedMediaUrl } from '@/lib/mediaUrl';
 import { mediaStorageFromUsedBytes, sumStorageUsageBytes, type MediaStorageSnapshot } from '@/services/billing/storageQuota';
 import { storageFullNotice, type PlanSlug } from '@/services/billing/lockedPlan';
@@ -146,10 +147,7 @@ export function uploadErrorMessage(error: unknown, name = 'This file'): string {
   return 'The file could not be uploaded. Try again.';
 }
 
-const attachmentId = () =>
-  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-    ? crypto.randomUUID()
-    : `file-${Math.random().toString(36).slice(2, 10)}`;
+const attachmentId = () => randomUUID();
 
 export interface StoredUpload {
   id: string;

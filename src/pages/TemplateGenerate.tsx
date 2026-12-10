@@ -23,6 +23,7 @@ import { useBrandKits } from '@/hooks/useBrandKit';
 import { AITemplateGeneratorService, type GeneratedTemplate } from '@/services/templates/generator';
 import { DecisionService } from '@/services/ai';
 import { useAuth } from '@/hooks/useAuth';
+import { randomUUID } from '@/lib/randomId';
 import { setPendingEditorTemplate } from '@/lib/templateEditorSession';
 import { QuickTemplateGenerator } from '@/components/templates/QuickTemplateGenerator';
 import {
@@ -166,7 +167,7 @@ const TemplateGenerate = () => {
         userId: user?.id ?? null,
       });
 
-      const card: GeneratedCard = { ...result, id: crypto.randomUUID() };
+      const card: GeneratedCard = { ...result, id: randomUUID() };
       setGeneratedTemplates((prev) => [card, ...prev]);
 
       if (user?.id) {

@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { randomUUID } from "@/lib/randomId";
 import type { MediaAsset, MediaProvider } from "../types";
 
 export const openaiImagesProvider: MediaProvider = {
@@ -6,11 +7,11 @@ export const openaiImagesProvider: MediaProvider = {
   isConfigured: () => true,
   async generate(prompt: string, opts: Record<string, unknown> = {}): Promise<MediaAsset> {
     const { data, error } = await supabase.functions.invoke("generate-ad-image", {
-      body: { product: prompt, prompt, idempotencyKey: `media:${crypto.randomUUID()}`, ...opts },
+      body: { product: prompt, prompt, idempotencyKey: `media:${randomUUID()}`, ...opts },
     });
     if (error) throw error;
     return {
-      id: crypto.randomUUID(),
+      id: randomUUID(),
       url: data.imageUrl,
       provider: "openai",
       kind: "image",

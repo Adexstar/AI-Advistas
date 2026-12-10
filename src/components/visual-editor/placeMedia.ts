@@ -1,4 +1,5 @@
 import { Circle, FabricImage, Polygon, Rect, Textbox, type Canvas as FabricCanvas } from 'fabric';
+import { randomUUID } from '@/lib/randomId';
 import { placeFittedImage } from './canvasImagePlacement';
 import { FRAME_MASKS, gridCountFromId, gridSlots, maskPoints, scalePoints, type FrameMask } from './frames';
 import { defaultClip, kindFromObject, type TimelineClip } from './videoTimeline';
@@ -33,13 +34,15 @@ const waitForMedia = (element: HTMLMediaElement) => new Promise<void>((resolve, 
 });
 
 export function ensureObjectClip(object: AnyObj): TimelineClip {
+  const opacity = typeof object.opacity === 'number' ? object.opacity : 1;
+  if (typeof object.advistaBaseOpacity !== 'number' || object.advistaBaseOpacity <= 0) {
+    object.advistaBaseOpacity = opacity > 0 ? opacity : 1;
+  }
   if (object.advistaClip) return object.advistaClip as TimelineClip;
   const kind = kindFromObject(object);
-  const id = object.advistaId || (object.advistaId = crypto.randomUUID());
+  const id = object.advistaId || (object.advistaId = randomUUID());
   const clip = defaultClip({ id, kind });
   object.advistaClip = clip;
-  if (typeof object.opacity === 'number') object.advistaBaseOpacity = object.opacity;
-  else object.advistaBaseOpacity = 1;
   return clip;
 }
 

@@ -8,6 +8,7 @@ import { setPendingEditorTemplate } from '@/lib/templateEditorSession';
 import { layoutToFabric, normalizeLayout, TEMPLATE_FORMATS, type TemplateFormatId } from '@/services/templates/layoutFromPrompt';
 import type { TemplateRecord } from '@/services/templates/types';
 import { DIRECTOR_CATEGORIES, type DirectorCategory } from '@/components/visual-editor/studio/directorPrompt';
+import { randomUUID } from '@/lib/randomId';
 
 interface OptionCard {
   id: string;
@@ -59,7 +60,7 @@ export const QuickTemplateGenerator: React.FC = () => {
       let imageUrl: string | undefined;
       let note = '';
       const image = await supabase.functions.invoke('generate-ad-image', {
-        body: { prompt, product: prompt, width: Math.min(format.width, 1024), height: Math.min(format.height, 1024), count: 1, references: references.filter((url) => url.startsWith('http')), idempotencyKey: `template:${crypto.randomUUID()}` },
+        body: { prompt, product: prompt, width: Math.min(format.width, 1024), height: Math.min(format.height, 1024), count: 1, references: references.filter((url) => url.startsWith('http')), idempotencyKey: `template:${randomUUID()}` },
       });
       if (image.error || typeof image.data?.imageUrl !== 'string') {
         note = await readEdgeError(image.error, image.data?.error || 'The picture was not generated. The layouts are still editable.');
@@ -74,7 +75,7 @@ export const QuickTemplateGenerator: React.FC = () => {
       setOptions(copies.slice(0, 4).map((copy, index) => {
         const spec = normalizeLayout({ ...palettes[index % palettes.length], ...copy, imageUrl }, format);
         return {
-          id: crypto.randomUUID(),
+          id: randomUUID(),
           headline: spec.headline,
           json: layoutToFabric(spec),
           width: format.width,

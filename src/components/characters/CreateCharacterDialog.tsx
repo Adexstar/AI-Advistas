@@ -13,6 +13,7 @@ import { generationAttempt, invokeGeneration } from '@/services/billing/invokeGe
 import { removeCharacterFiles, saveCharacter } from '@/services/characters/api';
 import { quoteCharacterImage, tiersFor, type PlanSlug, type Tier } from '@/services/billing/lockedPlan';
 import { cn } from '@/lib/utils';
+import { randomUUID } from '@/lib/randomId';
 
 type Source = 'describe' | 'upload' | 'library';
 
@@ -112,7 +113,7 @@ export function CreateCharacterDialog({
     }
     setBusy(true);
     setError('');
-    const characterId = crypto.randomUUID();
+    const characterId = randomUUID();
     const confirmedAt = new Date().toISOString();
     const consentBody = source === 'describe'
       ? { confirmed: true, source: 'generated', confirmed_at: confirmedAt }

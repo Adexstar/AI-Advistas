@@ -2,6 +2,7 @@
 // template live here so the dock can keep working when no text model answers.
 
 import { chargeablePhotos } from '@/services/billing/lockedPlan';
+import { randomUUID } from '@/lib/randomId';
 import {
   CAMERA_MOVES,
   CATEGORY_LIGHT,
@@ -110,10 +111,7 @@ const ACTIONS = [
   'End on the product, centred, with room for the last line.',
 ];
 
-const newId = () => {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-  return `shot-${Math.random().toString(36).slice(2, 10)}`;
-};
+const newId = () => randomUUID();
 
 export function shotCountFor(duration: number): number {
   if (duration <= 5) return 3;

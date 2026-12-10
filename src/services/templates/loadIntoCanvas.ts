@@ -41,7 +41,7 @@ const isImage = (o: AnyObj) => String(o?.type ?? '').toLowerCase() === 'image';
 /** A contrast scrim is the fading wash behind the type. Colour tools must not flatten it. */
 export const isOverlayScrim = (object: { name?: string; meta?: { role?: string } } | null | undefined) => {
   const role = `${object?.meta?.role ?? ''} ${object?.name ?? ''}`.toLowerCase();
-  return role.includes('scrim');
+  return role.includes('scrim') || role.includes('top wash');
 };
 
 const CLOUD_NAME = (import.meta as any)?.env?.VITE_CLOUDINARY_CLOUD_NAME as string | undefined;

@@ -3,6 +3,8 @@
 // All AI actions in the editor route through here so we can later swap in a real
 // service without touching UI code.
 
+import { randomUUID } from "@/lib/randomId";
+
 export type AISuggestionKind = "text" | "image" | "video" | "layout" | "quick" | "timeline";
 
 export interface AISuggestion {
@@ -106,7 +108,7 @@ export function buildTextSuggestion(
   }
 
   return {
-    id: crypto.randomUUID(),
+    id: randomUUID(),
     kind: "text",
     action,
     title: action,
@@ -141,7 +143,7 @@ export const IMAGE_ACTIONS = [
 
 export function buildImageSuggestion(action: string, ctx: AIContextInput): AISuggestion {
   return {
-    id: crypto.randomUUID(),
+    id: randomUUID(),
     kind: "image",
     action,
     title: action,
@@ -172,7 +174,7 @@ export const VIDEO_ACTIONS = [
 
 export function buildVideoSuggestion(action: string, ctx: AIContextInput): AISuggestion {
   return {
-    id: crypto.randomUUID(),
+    id: randomUUID(),
     kind: "video",
     action,
     title: action,
@@ -202,7 +204,7 @@ export const LAYOUT_ACTIONS = [
 
 export function buildLayoutSuggestion(action: string, ctx: AIContextInput): AISuggestion {
   return {
-    id: crypto.randomUUID(),
+    id: randomUUID(),
     kind: "layout",
     action,
     title: action,
@@ -236,7 +238,7 @@ export const QUICK_ACTIONS = [
 
 export function buildQuickSuggestion(action: string, ctx: AIContextInput): AISuggestion {
   return {
-    id: crypto.randomUUID(),
+    id: randomUUID(),
     kind: "quick",
     action,
     title: action,
@@ -263,7 +265,7 @@ export const TIMELINE_ACTIONS = [
 
 export function buildTimelineSuggestion(action: string, ctx: AIContextInput): AISuggestion {
   return {
-    id: crypto.randomUUID(),
+    id: randomUUID(),
     kind: "timeline",
     action,
     title: action,

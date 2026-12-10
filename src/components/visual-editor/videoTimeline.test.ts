@@ -54,7 +54,8 @@ describe('timeline playback window', () => {
     expect(clipVisible(clip, 1.9)).toBe(false);
     expect(clipVisible(clip, 2)).toBe(true);
     expect(clipVisible(clip, 5.9)).toBe(true);
-    expect(clipVisible(clip, 6)).toBe(false);
+    expect(clipVisible(clip, 6)).toBe(true);
+    expect(clipVisible(clip, 6.05)).toBe(false);
     expect(mediaLocalTime({ ...clip, trimIn: 1.5 }, 3)).toBe(2.5);
   });
 
